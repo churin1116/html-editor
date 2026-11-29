@@ -1,7 +1,7 @@
 import { stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { bakeThemeIntoDocument, getBakePolicy, hasBakeableTheme } from "@/lib/chameleon-bake";
-import { resolveTheme } from "@/lib/chameleon-live";
+import { bakedThemeState, resolveTheme } from "@/lib/chameleon-live";
 import { detectFormat } from "@/lib/format";
 import { PathNotAllowedError, resolveSafePath } from "@/lib/fs-safe";
 import { formatForSave } from "@/lib/html-pretty";
@@ -81,6 +81,7 @@ export async function PUT(req: Request) {
     const safeTitle = title?.trim() || baseName;
 
     let toWrite: string;
+    let themeKept: "edited" | "unknown" | undefined;
     if (format === "html") {
       // Three shapes:
       //   managed       → has data-html-editor marker; rewrap with Chameleon shell
@@ -107,11 +108,18 @@ export async function PUT(req: Request) {
         // styles and interactive markup survive byte-for-byte — except the
         // Chameleon theme block, which auto-update mode refreshes to the
         // resolved theme (pins via content="<exact-version>" are respected).
+        // A theme block someone wrote into is left alone (the swap would
+        // drop their rules); the client is told so it can say why.
         toWrite = content;
         if ((await getSettings()).themeAutoUpdate && hasBakeableTheme(content)) {
           const { pinned } = getBakePolicy(content);
           if (!pinned) {
-            toWrite = bakeThemeIntoDocument(content, await resolveTheme()) ?? content;
+            const state = await bakedThemeState(content);
+            if (state === "replaceable") {
+              toWrite = bakeThemeIntoDocument(content, await resolveTheme()) ?? content;
+            } else {
+              themeKept = state;
+            }
           }
         }
       } else {
@@ -126,7 +134,7 @@ export async function PUT(req: Request) {
 
     await writeFile(absolute, toWrite, "utf8");
     const after = await stat(absolute);
-    return NextResponse.json({ ok: true, mtimeMs: after.mtimeMs });
+    return NextResponse.json({ ok: true, mtimeMs: after.mtimeMs, themeKept });
   } catch (err: unknown) {
     if (err instanceof PathNotAllowedError) {
       return NextResponse.json({ error: err.message }, { status: 403 });

@@ -213,6 +213,8 @@ The Chameleon theme is **baked (inlined) into every saved file** rather than ref
 
 **Auto-update mode** (default ON, toggle via the gear button in the sidebar footer, persisted in `~/.config/html-editor/settings.json`): every save reads the theme freshly from the local html-chameleon clone, so theme updates flow into files as you save — no manual sync step. The clone location defaults to `~/MyApps/_chrome/260509-html-chameleon` and can be changed via the `chameleonDir` key in the same settings file. When the clone is missing or unreadable, saves silently fall back to the last-synced bundled copy. Turn it OFF to freeze saves at the bundled version.
 
+The theme blocks belong to the theme: re-baking replaces them whole. A page's own rules go in its own `<style>`, never inside `<style data-chameleon-theme>`. If someone wrote into a block anyway, a save leaves the block as it is (and says so in the toast) instead of dropping those rules, and `rebake` skips the file unless `--force`. A block counts as untouched when, ignoring whitespace, it matches some `theme.css` / `theme.js` the clone has committed (or the live / bundled copy) — the `data-baked` label alone can't say which, since a clone with uncommitted theme edits stamps the last tag's label on newer content. When the clone's history can't be read, the block is likewise left alone.
+
 Explicit, npm-style distribution still works alongside (and is how you update many files at once):
 
 ```bash

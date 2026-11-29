@@ -24,6 +24,22 @@ import type { Editor as TiptapEditor } from "@tiptap/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
+// The save API leaves a hand-edited Chameleon theme block in place instead of
+// re-baking it; say so, or the missing theme update looks like a bug.
+function savedToast(label: string, themeKept: "edited" | "unknown" | undefined) {
+  if (!themeKept) {
+    toast.success(label);
+    return;
+  }
+  toast.warning(`${label} — テーマは更新していません`, {
+    description:
+      themeKept === "edited"
+        ? "テーマのブロック（<style data-chameleon-theme>）に手で書き足した所があります。ページ用の指定は、ページ側の <style> に移してください。"
+        : "html-chameleon の clone が読めず、テーマのブロックに手で書き足した所があるか確かめられませんでした。",
+    duration: 10000,
+  });
+}
+
 type HtmlShape = "managed" | "fragment" | "full-document";
 
 type LoadedFile = {
@@ -310,7 +326,7 @@ export function EditorShell({
         }
         setFile({ ...file, content: contentToSave, mtimeMs: data.mtimeMs });
         setDirty(false);
-        toast.success("Saved");
+        savedToast("Saved", data.themeKept);
       } catch (e) {
         toast.error(String(e));
       }
@@ -367,7 +383,7 @@ export function EditorShell({
         setFile({ ...file, content: draft, mtimeMs: data.mtimeMs });
         setDirty(false);
         setConflict(null);
-        toast.success("Overwritten");
+        savedToast("Overwritten", data.themeKept);
       } catch (e) {
         toast.error(String(e));
       }

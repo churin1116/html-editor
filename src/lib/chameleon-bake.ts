@@ -42,6 +42,32 @@ export function hasBakeableTheme(raw: string): boolean {
   return BAKED_CSS_RE.test(raw) || HOSTED_CSS_RE.test(raw);
 }
 
+// The theme blocks as they sit in the document. Null when nothing is baked
+// yet (hosted tags only).
+export function readBakedTheme(raw: string): { css: string; js: string | null } | null {
+  const css = raw.match(/<style data-chameleon-theme>([\s\S]*?)<\/style>/);
+  if (!css) return null;
+  const js = raw.match(/<script data-chameleon-theme>([\s\S]*?)<\/script>/);
+  return { css: css[1], js: js?.[1] ?? null };
+}
+
+// Whitespace-insensitive form for comparing theme sources: generated files
+// wrap the block in newlines, and a formatter may re-indent it.
+export function normalizeThemeSource(source: string): string {
+  return source.replace(/\s+/g, " ").trim();
+}
+
+// True when a baked block matches none of the shipped theme sources (given
+// normalized). Re-baking replaces the blocks whole, so anything written into
+// them by hand (a page's own rules) would be silently dropped.
+export function isBakedThemeEdited(
+  baked: { css: string; js: string | null },
+  shipped: { css: Set<string>; js: Set<string> },
+): boolean {
+  if (!shipped.css.has(normalizeThemeSource(baked.css))) return true;
+  return baked.js !== null && !shipped.js.has(normalizeThemeSource(baked.js));
+}
+
 // Swap the theme in a non-managed chameleon document. Returns the updated
 // document, or null when nothing swappable was found. Policy (pins, major
 // tracking) is NOT checked here — callers decide via getBakePolicy().
