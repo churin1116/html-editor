@@ -49,3 +49,6 @@ next-env.d.ts
 # (current install stores it at ~/.config/html-editor/allowed-roots.json,
 #  but this entry covers any leftover legacy file before migration ran)
 /config/allowed-roots.json
+
+# local-only notes (not published)
+/local/
