@@ -20,8 +20,12 @@
 // A leading YAML frontmatter block is detected by hand (the lezer markdown
 // parser has no frontmatter support, so `last_updated: x` + `---` would
 // otherwise render as a giant setext heading) and shown as dimmed monospace.
+// HTML comments (<!-- … -->) are notes, not prose — a rendered page never
+// shows them — so a comment block folds into a small 「コメント（N行）」 chip
+// unless the focused editor's cursor is in it (then: dimmed monospace source),
+// and an inline comment is hidden like a marker.
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
-import { type EditorState, type Range, StateField } from "@codemirror/state";
+import { type EditorState, type Range, StateEffect, StateField } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -53,6 +57,8 @@ const mdProseHighlight = HighlightStyle.define([
   { tag: tags.processingInstruction, color: "var(--text-subtle)" },
   { tag: tags.meta, color: "var(--text-subtle)" },
   { tag: tags.contentSeparator, color: "var(--text-subtle)" },
+  // <!-- … --> while its source is showing (cursor inside).
+  { tag: tags.comment, color: "var(--text-subtle)" },
 ]);
 
 const mdProseBaseTheme = EditorView.baseTheme({
@@ -82,6 +88,25 @@ const mdProseBaseTheme = EditorView.baseTheme({
     fontSize: "0.85em",
     color: "var(--text-subtle)",
     fontWeight: "normal",
+  },
+  ".cm-md-comment": {
+    fontFamily: PROSE_MONO_FONT,
+    fontSize: "0.85em",
+    color: "var(--text-subtle)",
+  },
+  // The folded comment block — a quiet chip, clicked to edit the source.
+  ".cm-md-commentwidget": {
+    padding: "0.15em 4px",
+    lineHeight: "1.6",
+  },
+  ".cm-md-commentwidget span": {
+    display: "inline-block",
+    padding: "0 0.6em",
+    border: "1px solid var(--border-subtle)",
+    borderRadius: "999px",
+    color: "var(--text-subtle)",
+    fontSize: "0.75em",
+    cursor: "text",
   },
   ".cm-md-em": {
     WebkitTextEmphasisStyle: "filled dot",
@@ -155,6 +180,7 @@ const LINE_CLASSES: Record<string, string> = {
   FencedCode: "cm-md-codeblock",
   CodeBlock: "cm-md-codeblock",
   Table: "cm-md-table",
+  CommentBlock: "cm-md-comment",
 };
 
 const lineDecoCache = new Map<string, Decoration>();
@@ -365,6 +391,12 @@ function buildConcealDecorations(view: EditorView): DecorationSet {
             decos.push(hrDeco.range(node.from, node.to));
             return;
           }
+          case "Comment": {
+            // Inline <!-- … --> inside a paragraph (block ones are mdBlocks').
+            if (inFrontmatter(node.from) || touches(node.from, node.to)) return;
+            decos.push(hideDeco.range(node.from, node.to));
+            return;
+          }
         }
       },
     });
@@ -544,41 +576,110 @@ class TableWidget extends WidgetType {
   }
 }
 
-function buildTableDecorations(state: EditorState): DecorationSet {
+// ---------------------------------------------------------------------------
+// Comment blocks
+//
+// A <!-- … --> block folds into a one-line chip; clicking it puts the cursor
+// in the comment, which shows the source (dimmed monospace via .cm-md-comment)
+// for editing. Unlike tables this waits for focus: a freshly opened file has
+// its cursor at 0, so a comment on the first line — the usual place for notes
+// about the file — would otherwise open unfolded.
+
+const setFocused = StateEffect.define<boolean>();
+
+const editorFocused = StateField.define<boolean>({
+  create: () => false,
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(setFocused)) return e.value;
+    return value;
+  },
+});
+
+const trackFocus = EditorView.focusChangeEffect.of((_state, focusing) => setFocused.of(focusing));
+
+class CommentWidget extends WidgetType {
+  constructor(
+    readonly lines: number,
+    readonly closed: boolean,
+    readonly caret: number,
+  ) {
+    super();
+  }
+
+  eq(other: CommentWidget): boolean {
+    return other.lines === this.lines && other.closed === this.closed && other.caret === this.caret;
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const wrap = document.createElement("div");
+    wrap.className = "cm-md-commentwidget";
+    const chip = document.createElement("span");
+    // An unclosed <!-- runs to the end of the file — say so, since everything
+    // after it is folded too.
+    chip.textContent = `${this.closed ? "コメント" : "閉じていないコメント"}（${this.lines}行）`;
+    wrap.appendChild(chip);
+    wrap.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      view.dispatch({ selection: { anchor: this.caret } });
+      view.focus();
+    });
+    return wrap;
+  }
+}
+
+// Block replace decorations (tables, comment blocks). Both may only come from
+// a StateField (plugins can't affect vertical layout), and must span whole
+// lines — so a table or comment nested in a blockquote/list keeps its source
+// view, prefixes included.
+function buildBlockDecorations(state: EditorState): DecorationSet {
   const doc = state.doc;
   const fmEnd = frontmatterEndLine(state);
+  const focused = state.field(editorFocused, false) ?? false;
   const decos: Range<Decoration>[] = [];
   const touches = (from: number, to: number): boolean =>
     state.selection.ranges.some((r) => r.from <= to && r.to >= from);
 
   syntaxTree(state).iterate({
     enter: (node) => {
-      if (node.name !== "Table") return;
+      if (node.name !== "Table" && node.name !== "CommentBlock") return;
       const first = doc.lineAt(node.from);
       const last = doc.lineAt(node.to);
       if (fmEnd > 0 && first.number <= fmEnd) return false;
-      // Nested tables (inside blockquotes/lists) keep the monospace source
-      // view — a block replace must span whole lines, prefixes included.
       if (node.from !== first.from) return false;
-      if (touches(first.from, last.to)) return false;
-      const source = doc.sliceString(first.from, last.to);
-      decos.push(
-        Decoration.replace({ widget: new TableWidget(source, first.from), block: true }).range(
-          first.from,
-          last.to,
-        ),
+      if (node.name === "Table") {
+        if (touches(first.from, last.to)) return false;
+        const source = doc.sliceString(first.from, last.to);
+        decos.push(
+          Decoration.replace({ widget: new TableWidget(source, first.from), block: true }).range(
+            first.from,
+            last.to,
+          ),
+        );
+        return false;
+      }
+      if (focused && touches(first.from, last.to)) return false;
+      const widget = new CommentWidget(
+        last.number - first.number + 1,
+        doc.sliceString(node.from, node.to).includes("-->"),
+        first.to,
       );
+      decos.push(Decoration.replace({ widget, block: true }).range(first.from, last.to));
       return false;
     },
   });
   return Decoration.set(decos, true);
 }
 
-const mdTables = StateField.define<DecorationSet>({
-  create: buildTableDecorations,
+const mdBlocks = StateField.define<DecorationSet>({
+  create: buildBlockDecorations,
   update(deco, tr) {
-    if (tr.docChanged || tr.selection || syntaxTree(tr.state) !== syntaxTree(tr.startState)) {
-      return buildTableDecorations(tr.state);
+    if (
+      tr.docChanged ||
+      tr.selection ||
+      tr.effects.some((e) => e.is(setFocused)) ||
+      syntaxTree(tr.state) !== syntaxTree(tr.startState)
+    ) {
+      return buildBlockDecorations(tr.state);
     }
     return deco;
   },
@@ -590,5 +691,7 @@ export const mdProse = [
   mdProseBaseTheme,
   mdProseLines,
   mdConceal,
-  mdTables,
+  editorFocused,
+  trackFocus,
+  mdBlocks,
 ];

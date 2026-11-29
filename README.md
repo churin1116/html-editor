@@ -234,6 +234,7 @@ Stored and edited as plain Markdown — there is no HTML conversion step, so sav
 - GFM tables render as real tables (borders, header row, cell alignment, inline formatting inside cells) while the cursor is elsewhere; click a cell and the raw pipe source reappears — in monospace — with the cursor in that cell.
 - Markers are concealed while you read and reappear where you edit: `#`/`>`/`**`/`` ` ``/`~~` are hidden, `- ` becomes a `•` bullet, `- [ ]` a checkbox, `---` a drawn horizontal rule, and `[text](url)` collapses to just the underlined text. Put the cursor on the line (for line markers) or inside the span (for inline markers) and the raw source shows again. Ordered-list numbers, fenced-code ` ``` ` delimiters, and image syntax stay visible.
 - A leading YAML frontmatter block is shown as dimmed monospace instead of being misparsed as headings.
+- HTML comments (`<!-- … -->`) don't read as prose, as on any rendered page: a comment block folds into a small 「コメント（N行）」 chip (「閉じていないコメント」 when the `-->` is missing, since everything after it is folded too), and an inline comment is hidden like a marker. Click the chip, or move the cursor into the comment, and its source shows in dimmed monospace for editing. The chip waits for the editor to have focus, so a note at the top of a file stays folded when the file opens with the cursor at its start.
 
 ## Image uploads
 
