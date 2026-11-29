@@ -423,6 +423,52 @@ html[data-cm-rail-pos="tr"] .script-copy-button {
   pointer-events: none;
 }
 
+/* 質問箱の台本で本人が書く欄（p.own-voice）。薄い青・枠なしのカード。
+   保存ファイルの側は html-template.ts の PAGE_CLASSES_CSS（保存のたびに書く）。変えるときは両方 */
+.tiptap.prose-canvas p.own-voice {
+  background: color-mix(in srgb, var(--info) 8%, var(--canvas));
+  border: 0;
+  border-radius: var(--radius-md, 8px);
+  padding: 0.75em 1em;
+}
+[data-theme="dark"] .tiptap.prose-canvas p.own-voice {
+  background: color-mix(in srgb, var(--info) 16%, var(--canvas));
+}
+.tiptap.prose-canvas p.note:has(+ p.own-voice) {
+  margin-bottom: 0.3em;
+}
+.tiptap.prose-canvas p.own-voice:has(+ p.own-voice) {
+  margin-bottom: 0;
+  padding-bottom: 0.3em;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.tiptap.prose-canvas p.own-voice + p.own-voice {
+  margin-top: 0;
+  padding-top: 0.3em;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+/* 質問箱の台本の題の下の、決定版の題名（p.note.decided-title。2026-11-02）。灰色・枠なしのカード。
+   置くのと外すのは 6_llm_cbt_i/docs/notes/_ref/header_card.py の title_top。
+   保存ファイルの側は html-template.ts の PAGE_CLASSES_CSS（保存のたびに書く）。変えるときは両方 */
+.tiptap.prose-canvas p.decided-title {
+  background: var(--surface-2);
+  border: 0;
+  border-radius: var(--radius-md, 8px);
+  padding: 0.6em 1em;
+}
+
+/* 人には見せず、Claude と動画編集ツールだけが読む行（質問箱の台本の【字幕】。2026-11-21）。
+   中がそれだけの引用も隠す。保存ファイルの側は html-template.ts の PAGE_CLASSES_CSS。変えるときは両方 */
+.tiptap.prose-canvas .ai-only {
+  display: none !important;
+}
+.tiptap.prose-canvas blockquote:not(:has(> :not(.ai-only))) {
+  display: none !important;
+}
+
 /* Summary: never show a focus ring or NodeSelection outline. A bare
    click on the title row briefly highlights the summary otherwise. */
 .tiptap.prose-canvas summary,

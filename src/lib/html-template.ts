@@ -4,6 +4,36 @@ import { formatForSave } from "./html-pretty";
 const CONTENT_OPEN = '<article id="content" class="prose-canvas" data-html-editor="1">';
 const CONTENT_CLOSE = "</article>";
 
+// Page classes this editor writes into every saved file, after the baked theme.
+// The <head> of a managed file is regenerated on save, so a page's own <style>
+// would be lost; classes that documents rely on live here instead. The editor
+// view mirrors these rules in globals.css (.tiptap.prose-canvas) — change both.
+//   p.own-voice  質問箱の台本で、本人が書く欄（薄い青・枠なしのカード）。空欄も、
+//                書いたあとも残す（6_llm_cbt_i/docs/notes/question_box/voice_guide.md §4）
+//   .ai-only     人には見せず、Claude と動画編集ツールだけが読む行（質問箱の【字幕】。
+//                2026-11-21）。中がそれだけの引用（blockquote）も隠す
+export const PAGE_CLASSES_CSS = `
+p.own-voice {
+  background: color-mix(in srgb, var(--info) 8%, var(--canvas));
+  border: 0;
+  border-radius: var(--radius-md, 8px);
+  padding: 0.75em 1em;
+}
+p.own-voice:empty { min-height: 3em; }
+[data-theme="dark"] p.own-voice { background: color-mix(in srgb, var(--info) 16%, var(--canvas)); }
+p.note:has(+ p.own-voice) { margin-bottom: 0.3em; }
+p.own-voice:has(+ p.own-voice) { margin-bottom: 0; padding-bottom: 0.3em; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+p.own-voice + p.own-voice { margin-top: 0; padding-top: 0.3em; border-top-left-radius: 0; border-top-right-radius: 0; }
+p.decided-title {
+  background: var(--surface-2);
+  border: 0;
+  border-radius: var(--radius-md, 8px);
+  padding: 0.6em 1em;
+}
+.ai-only { display: none !important; }
+blockquote:not(:has(> :not(.ai-only))) { display: none !important; }
+`;
+
 // The Chameleon theme is baked (inlined) into every saved file rather than
 // referenced from the hosted copy: files render offline / via file:// and
 // never restyle themselves when the hosted theme moves. The meta tag carries
@@ -30,6 +60,7 @@ export function wrapContent(
 <title>${safeTitle}</title>
 <style data-chameleon-theme>${theme.css}</style>
 <script data-chameleon-theme>${theme.js}</script>
+<style data-html-editor-classes>${PAGE_CLASSES_CSS}</style>
 </head>
 <body class="bg-canvas">
 ${CONTENT_OPEN}
