@@ -24,8 +24,11 @@
 // shows them — so a comment block folds into a small 「コメント（N行）」 chip
 // unless the focused editor's cursor is in it (then: dimmed monospace source),
 // and an inline comment is hidden like a marker.
+// Images (![alt](src)) show the picture; touched by the cursor, their source
+// shows too. A relative src resolves against the open file's folder
+// (mdFilePath).
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
-import { type EditorState, type Range, StateEffect, StateField } from "@codemirror/state";
+import { type EditorState, Facet, type Range, StateEffect, StateField } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -164,6 +167,30 @@ const mdProseBaseTheme = EditorView.baseTheme({
   ".cm-md-tablewidget th": {
     background: "var(--surface)",
     fontWeight: "600",
+  },
+  // Image widgets — same sizing as .prose-canvas img in Chameleon theme.css.
+  ".cm-md-imageblock": {
+    padding: "0.5em 4px",
+  },
+  ".cm-md-imageblock img, .cm-md-imageinline img": {
+    maxWidth: "100%",
+    height: "auto",
+    cursor: "text",
+  },
+  ".cm-md-imageblock img": {
+    display: "block",
+  },
+  ".cm-md-imageinline img": {
+    verticalAlign: "bottom",
+  },
+  ".cm-md-imagebroken": {
+    display: "inline-block",
+    padding: "0.2em 0.6em",
+    border: "1px dashed var(--border)",
+    borderRadius: "4px",
+    color: "var(--text-subtle)",
+    fontSize: "0.85em",
+    cursor: "text",
   },
 });
 
@@ -378,8 +405,8 @@ function buildConcealDecorations(view: EditorView): DecorationSet {
           case "URL":
           case "LinkTitle":
           case "LinkLabel": {
-            // Collapse [text](url) to just the underlined text. Images keep
-            // their raw syntax (we don't render them), as do autolinks.
+            // Collapse [text](url) to just the underlined text. Images are
+            // drawn by mdBlocks instead; autolinks keep their raw syntax.
             const parent = node.node.parent;
             if (parent?.name !== "Link") return;
             if (inFrontmatter(node.from) || touches(parent.from, parent.to)) return;
@@ -627,20 +654,250 @@ class CommentWidget extends WidgetType {
   }
 }
 
-// Block replace decorations (tables, comment blocks). Both may only come from
-// a StateField (plugins can't affect vertical layout), and must span whole
-// lines — so a table or comment nested in a blockquote/list keeps its source
-// view, prefixes included.
+// ---------------------------------------------------------------------------
+// Images
+//
+// ![alt](src) shows the picture while the cursor is elsewhere; touching it
+// (or clicking the picture) brings the source back, like links and tables. A
+// line holding nothing but images becomes a block — the usual figure line —
+// whose picture stays below the source while it is edited; an image inside
+// text stays inline and gives way to its source. src resolves the way the file reads
+// it when opened on its own: a relative path against the file's own folder,
+// served by /api/view (read-only, limited to the allowed roots), and web or
+// data: URLs as they are.
+
+// The open file's absolute path (md-editor.tsx supplies it), so relative image
+// paths resolve against its folder. Empty: only web and data: images show.
+export const mdFilePath = Facet.define<string, string>({
+  combine: (values) => values[0] ?? "",
+});
+
+// The URL an <img> should load for a Markdown image's src, or null to leave
+// the source text showing. Segment-wise encoding of the base keeps a "#" or
+// "?" in a folder name part of the path (as in link-open.ts).
+export function resolveImageSrc(raw: string, filePath: string): string | null {
+  const href = raw.trim().replace(/^<(.*)>$/, "$1");
+  if (!href) return null;
+  const base = filePath
+    ? `file://${filePath.split("/").map(encodeURIComponent).join("/")}`
+    : undefined;
+  let url: URL;
+  try {
+    url = new URL(href, base);
+  } catch {
+    return null;
+  }
+  if (url.protocol === "http:" || url.protocol === "https:" || url.protocol === "data:") {
+    return url.href;
+  }
+  if (url.protocol === "file:") return `/api/view${url.pathname}`;
+  return null;
+}
+
+type MdImage = { src: string; raw: string; alt: string };
+
+// Measured heights of image lines, by the srcs on the line. A picture not yet
+// drawn is estimated at its real height, not a guess — otherwise a saved
+// scroll position lands short by the difference for every image above it.
+// Kept across reloads; an image scrolled past has been drawn, so the images
+// above a saved position are always known.
+const HEIGHTS_KEY = "htmlEditor.mdImageHeights";
+const MAX_HEIGHTS = 300;
+const MAX_HEIGHT_KEY = 2048; // a long data: URL isn't worth storing
+let heightCache: Map<string, number> | null = null;
+
+function imageHeights(): Map<string, number> {
+  if (heightCache) return heightCache;
+  heightCache = new Map();
+  if (typeof window === "undefined") return heightCache;
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(HEIGHTS_KEY) ?? "[]");
+    if (Array.isArray(parsed)) {
+      for (const entry of parsed) {
+        if (Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "number") {
+          heightCache.set(entry[0], entry[1]);
+        }
+      }
+    }
+  } catch {
+    // Unreadable store — start empty.
+  }
+  return heightCache;
+}
+
+function rememberImageHeight(key: string, height: number) {
+  if (key.length > MAX_HEIGHT_KEY || height <= 0) return;
+  const map = imageHeights();
+  if (map.get(key) === height) return;
+  // Re-insert so Map order is least → most recently measured; drop the oldest.
+  map.delete(key);
+  map.set(key, height);
+  for (const oldest of map.keys()) {
+    if (map.size <= MAX_HEIGHTS) break;
+    map.delete(oldest);
+  }
+  try {
+    window.localStorage.setItem(HEIGHTS_KEY, JSON.stringify([...map]));
+  } catch {
+    // Quota exceeded or storage disabled — the estimate stays a guess.
+  }
+}
+
+class ImageWidget extends WidgetType {
+  constructor(
+    readonly images: MdImage[],
+    readonly block: boolean,
+  ) {
+    super();
+  }
+
+  // No document positions in here: an edit above the image must not rebuild
+  // the <img> (a reload flickers and the line height jumps). A click finds its
+  // position from the DOM instead.
+  eq(other: ImageWidget): boolean {
+    return (
+      other.block === this.block &&
+      other.images.length === this.images.length &&
+      other.images.every(
+        (img, i) => img.src === this.images[i].src && img.alt === this.images[i].alt,
+      )
+    );
+  }
+
+  private get heightKey(): string {
+    return this.images.map((img) => img.src).join("\n");
+  }
+
+  // The height last measured for these images; a rough guess for ones never
+  // drawn. Inline images sit in a text line, which CodeMirror measures itself.
+  get estimatedHeight(): number {
+    if (!this.block) return -1;
+    return imageHeights().get(this.heightKey) ?? 320;
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const wrap = document.createElement(this.block ? "div" : "span");
+    wrap.className = this.block ? "cm-md-imageblock" : "cm-md-imageinline";
+    const heightKey = this.heightKey;
+    // An <img> is 0px tall until it loads, so a file reopened at a saved
+    // scroll position would shift once its pictures arrive. Hold the height
+    // last measured until then.
+    const known = this.block ? imageHeights().get(heightKey) : undefined;
+    if (known) wrap.style.minHeight = `${known}px`;
+    // Height changes once the images arrive (or fail); CodeMirror needs
+    // telling, or clicks below them land on stale line positions.
+    const settle = () => {
+      if (!wrap.isConnected) return;
+      if (this.block) {
+        if (![...wrap.querySelectorAll("img")].every((img) => img.complete)) return;
+        wrap.style.minHeight = "";
+        rememberImageHeight(heightKey, wrap.offsetHeight);
+      }
+      view.requestMeasure();
+    };
+    for (const { src, raw, alt } of this.images) {
+      const img = document.createElement("img");
+      img.alt = alt;
+      img.addEventListener("load", settle);
+      img.addEventListener("error", () => {
+        const note = document.createElement("span");
+        note.className = "cm-md-imagebroken";
+        note.textContent = `画像を読み込めません：${raw}`;
+        img.replaceWith(note);
+        settle();
+      });
+      img.src = src;
+      wrap.appendChild(img);
+    }
+    wrap.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      view.dispatch({ selection: { anchor: view.posAtDOM(wrap) } });
+      view.focus();
+    });
+    return wrap;
+  }
+}
+
+// Image decorations: one block widget per image-only line, else one inline
+// widget per image. Images spanning lines (alt text with a line break) keep
+// their source.
+function imageDecorations(
+  state: EditorState,
+  found: { from: number; to: number; image: MdImage }[],
+  touches: (from: number, to: number) => boolean,
+): Range<Decoration>[] {
+  const doc = state.doc;
+  const byLine = new Map<number, typeof found>();
+  for (const f of found) {
+    const line = doc.lineAt(f.from);
+    if (f.to > line.to) continue;
+    const list = byLine.get(line.number);
+    if (list) list.push(f);
+    else byLine.set(line.number, [f]);
+  }
+  const decos: Range<Decoration>[] = [];
+  for (const [lineNo, list] of byLine) {
+    const line = doc.line(lineNo);
+    let rest = "";
+    let at = line.from;
+    for (const f of list) {
+      rest += doc.sliceString(at, f.from);
+      at = f.to;
+    }
+    rest += doc.sliceString(at, line.to);
+    if (rest.trim() === "") {
+      const widget = new ImageWidget(
+        list.map((f) => f.image),
+        true,
+      );
+      // Editing the source keeps the picture right below it: swapping a tall
+      // image for one line of text would yank everything after it upward.
+      decos.push(
+        touches(line.from, line.to)
+          ? Decoration.widget({ widget, block: true, side: 1 }).range(line.to)
+          : Decoration.replace({ widget, block: true }).range(line.from, line.to),
+      );
+      continue;
+    }
+    for (const f of list) {
+      if (touches(f.from, f.to)) continue;
+      const widget = new ImageWidget([f.image], false);
+      decos.push(Decoration.replace({ widget }).range(f.from, f.to));
+    }
+  }
+  return decos;
+}
+
+// Block replace decorations (tables, comment blocks, image lines). They may
+// only come from a StateField (plugins can't affect vertical layout), and
+// must span whole lines — so a table or comment nested in a blockquote/list
+// keeps its source view, prefixes included. Inline images ride along here so
+// all image handling sits in one place.
 function buildBlockDecorations(state: EditorState): DecorationSet {
   const doc = state.doc;
   const fmEnd = frontmatterEndLine(state);
   const focused = state.field(editorFocused, false) ?? false;
+  const filePath = state.facet(mdFilePath);
   const decos: Range<Decoration>[] = [];
+  const images: { from: number; to: number; image: MdImage }[] = [];
   const touches = (from: number, to: number): boolean =>
     state.selection.ranges.some((r) => r.from <= to && r.to >= from);
 
   syntaxTree(state).iterate({
     enter: (node) => {
+      if (node.name === "Image") {
+        if (fmEnd > 0 && doc.lineAt(node.from).number <= fmEnd) return false;
+        const urlNode = node.node.getChild("URL");
+        // The "]" closing the alt text is the second LinkMark ("![" is the first).
+        const marks = node.node.getChildren("LinkMark");
+        if (!urlNode || marks.length < 2) return false;
+        const raw = doc.sliceString(urlNode.from, urlNode.to);
+        const src = resolveImageSrc(raw, filePath);
+        if (!src) return false;
+        const alt = doc.sliceString(marks[0].to, marks[1].from);
+        images.push({ from: node.from, to: node.to, image: { src, raw, alt } });
+        return false;
+      }
       if (node.name !== "Table" && node.name !== "CommentBlock") return;
       const first = doc.lineAt(node.from);
       const last = doc.lineAt(node.to);
@@ -667,6 +924,7 @@ function buildBlockDecorations(state: EditorState): DecorationSet {
       return false;
     },
   });
+  decos.push(...imageDecorations(state, images, touches));
   return Decoration.set(decos, true);
 }
 
@@ -677,7 +935,8 @@ const mdBlocks = StateField.define<DecorationSet>({
       tr.docChanged ||
       tr.selection ||
       tr.effects.some((e) => e.is(setFocused)) ||
-      syntaxTree(tr.state) !== syntaxTree(tr.startState)
+      syntaxTree(tr.state) !== syntaxTree(tr.startState) ||
+      tr.state.facet(mdFilePath) !== tr.startState.facet(mdFilePath)
     ) {
       return buildBlockDecorations(tr.state);
     }

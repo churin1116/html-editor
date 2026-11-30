@@ -2,7 +2,7 @@
 
 import { type ActionId, applyMdAction, insertMdLink } from "@/lib/editor-actions";
 import { isSingleUrl } from "@/lib/link-card";
-import { mdProse } from "@/lib/md-prose";
+import { mdFilePath, mdProse } from "@/lib/md-prose";
 import { PROSE_FONT } from "@/lib/prose-css";
 import { loadScroll, saveScroll } from "@/lib/scroll-memory";
 import { extractImageFilesFromDataTransfer, uploadImage } from "@/lib/upload-image";
@@ -105,12 +105,17 @@ export function MdEditor({
     };
   }, [view, path]);
 
+  // Relative image paths resolve against this file's folder. A new path gives
+  // new extensions, which react-codemirror reconfigures in — the same way
+  // every reconfigure it does carries the current path, never a stale one.
+  const filePath = path ?? "";
   const extensions = useMemo(
     () => [
       // markdownLanguage = GFM (tables, strikethrough, task lists) — the
       // default base is CommonMark only.
       markdown({ base: markdownLanguage }),
       mdProse,
+      mdFilePath.of(filePath),
       EditorView.lineWrapping,
       // The shortcuts the toolbar menu advertises for Markdown mode. CodeMirror
       // binds none of them itself (only history/search come from basicSetup),
@@ -189,7 +194,7 @@ export function MdEditor({
         { dark: false },
       ),
     ],
-    [],
+    [filePath],
   );
 
   return (
