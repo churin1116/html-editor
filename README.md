@@ -83,7 +83,7 @@ Save the following as `~/Library/LaunchAgents/com.<you>.html-editor.plist`, repl
   <key>ProgramArguments</key>
   <array>
     <string>/absolute/path/to/pnpm</string>
-    <string>dev</string>
+    <string>start</string>
   </array>
   <key>WorkingDirectory</key>
   <string>/absolute/path/to/this/repo</string>
@@ -112,6 +112,7 @@ Save the following as `~/Library/LaunchAgents/com.<you>.html-editor.plist`, repl
 
 ```bash
 mkdir -p ~/Library/Logs/html-editor
+pnpm build                                                   # the agent serves this build
 launchctl load -w ~/Library/LaunchAgents/com.you.html-editor.plist
 launchctl list | grep html-editor                            # shows a PID + exit code 0
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:26509/   # prints 200
@@ -143,14 +144,20 @@ launchctl unload ~/Library/LaunchAgents/com.you.html-editor.plist
 # Start it again
 launchctl load -w ~/Library/LaunchAgents/com.you.html-editor.plist
 
-# Restart (e.g., dev server got sluggish)
+# Restart
 launchctl kickstart -k gui/$(id -u)/com.you.html-editor
+
+# Apply code changes: stop, rebuild, start
+# (stop first — `next build` rewrites the .next folder the running server reads from)
+launchctl bootout gui/$(id -u)/com.you.html-editor
+pnpm build
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.you.html-editor.plist
 
 # Tail logs
 tail -f ~/Library/Logs/html-editor/stderr.log
 ```
 
-Since the agent runs `pnpm dev`, code changes hot-reload automatically — no `pnpm build` step needed in normal use.
+The agent runs `pnpm start` (the production build), not `pnpm dev`, so **code changes take effect only after the rebuild above**. An always-on dev server keeps growing: after 12 days one had reached 13.7 GB, almost all of it swapped out to disk, and page reloads took up to 28 s while the Mac was busy. The production server started at about 140 MB and served the same reload in about 0.2 s (2026-12-03). To work on the editor's own code with hot reload, stop the agent, run `pnpm dev`, and rebuild and start the agent again when done.
 
 ## Configuration
 
@@ -303,7 +310,7 @@ R2_PUBLIC_URL=https://pub-xxxxxxxxxxxx.r2.dev
 
 ### launchd note
 
-If you run the editor as a `launchd` agent (see [Always-on setup](#always-on-setup-macos)), the wrapper script is what `pnpm dev` invokes. It calls `/usr/bin/security` with a hardcoded path, so launchd's stripped PATH does not break Keychain lookups. No extra config is needed beyond the plist already documented below.
+If you run the editor as a `launchd` agent (see [Always-on setup](#always-on-setup-macos)), the wrapper script is what `pnpm start` invokes (as does `pnpm dev`). It calls `/usr/bin/security` with a hardcoded path, so launchd's stripped PATH does not break Keychain lookups. No extra config is needed beyond the plist already documented below.
 
 ## Keyboard shortcuts
 
