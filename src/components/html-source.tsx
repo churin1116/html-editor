@@ -4,6 +4,7 @@ import { type FindEngine, createDomFindEngine } from "@/lib/find-replace";
 import { attachImageResizer } from "@/lib/image-resize";
 import { isSingleUrl } from "@/lib/link-card";
 import { followLink, linkHrefToOpen, resolveLinkHref, trackLinkModifier } from "@/lib/link-open";
+import { restoreLocalImageSrcs, showLocalImages } from "@/lib/local-image";
 import { attachMarkdownInputRules, formatBlockPreservingAttrs } from "@/lib/md-input-rules";
 import {
   TOOLBAR_SHORTCUTS,
@@ -64,6 +65,7 @@ function cleanBodyInnerHTML(body: HTMLElement): string {
   for (const el of clone.querySelectorAll(INJECTED_ELEMENT_SELECTOR)) el.remove();
   stripTocEditingAttrs(clone);
   stripSpeechEditingAttrs(clone);
+  restoreLocalImageSrcs(clone);
   for (const el of clone.querySelectorAll<HTMLElement>("*")) {
     for (const name of el.getAttributeNames()) {
       if (INJECTED_ATTR.test(name) || INJECTED_ATTR_EXACT.has(name)) el.removeAttribute(name);
@@ -151,12 +153,17 @@ export function HtmlSource({
         if (wrap && doc.body) {
           return wrap.prefix + cleanBodyInnerHTML(doc.body) + wrap.suffix;
         }
-        return (doc.doctype ? "<!DOCTYPE html>\n" : "") + doc.documentElement.outerHTML;
+        const whole = doc.documentElement.cloneNode(true) as HTMLElement;
+        restoreLocalImageSrcs(whole);
+        return (doc.doctype ? "<!DOCTYPE html>\n" : "") + whole.outerHTML;
       };
       // A saved TOC is a snapshot; refresh it against the headings as loaded
       // (no edit is reported — like the WYSIWYG view, it rides the next save).
       syncDomTocs(doc);
       prepareDomSpeeches(doc);
+      // Pictures on disk load through /api/view while shown; the saved file
+      // keeps the src as written (local-image.ts).
+      showLocalImages(doc, path ?? "");
       lastEmittedRef.current = serialize();
       const onInput = () => {
         const html = serialize();

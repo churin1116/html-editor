@@ -38,6 +38,7 @@ import {
   WidgetType,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
+import { resolveImageSrc } from "./local-image";
 import { PROSE_HEADING_SIZES, PROSE_MONO_FONT } from "./prose-css";
 
 const mdProseHighlight = HighlightStyle.define([
@@ -671,28 +672,6 @@ class CommentWidget extends WidgetType {
 export const mdFilePath = Facet.define<string, string>({
   combine: (values) => values[0] ?? "",
 });
-
-// The URL an <img> should load for a Markdown image's src, or null to leave
-// the source text showing. Segment-wise encoding of the base keeps a "#" or
-// "?" in a folder name part of the path (as in link-open.ts).
-export function resolveImageSrc(raw: string, filePath: string): string | null {
-  const href = raw.trim().replace(/^<(.*)>$/, "$1");
-  if (!href) return null;
-  const base = filePath
-    ? `file://${filePath.split("/").map(encodeURIComponent).join("/")}`
-    : undefined;
-  let url: URL;
-  try {
-    url = new URL(href, base);
-  } catch {
-    return null;
-  }
-  if (url.protocol === "http:" || url.protocol === "https:" || url.protocol === "data:") {
-    return url.href;
-  }
-  if (url.protocol === "file:") return `/api/view${url.pathname}`;
-  return null;
-}
 
 type MdImage = { src: string; raw: string; alt: string };
 

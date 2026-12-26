@@ -23,6 +23,7 @@ import {
 import { type LinkCardMeta, fetchLinkCardMeta, isSingleUrl } from "@/lib/link-card";
 import { LinkCard } from "@/lib/link-card-node";
 import { followLink, linkHrefToOpen, resolveLinkHref, trackLinkModifier } from "@/lib/link-open";
+import { resolveImageSrc } from "@/lib/local-image";
 import { Aside, Div, Figcaption, Figure, ParagraphClass, Span } from "@/lib/passthrough-nodes";
 import { Rp, Rt, Ruby } from "@/lib/ruby-nodes";
 import { loadScroll, saveScroll } from "@/lib/scroll-memory";
@@ -202,6 +203,24 @@ export function Editor({
                   ? { style: `width: ${attrs.width}px; max-width: 100%; height: auto` }
                   : {},
             },
+          };
+        },
+        // The saved file keeps the src as written (a file:// URL or a path
+        // relative to the file), which a localhost page can't load; the
+        // picture shown here comes through /api/view (local-image.ts).
+        addNodeView() {
+          return ({ node, HTMLAttributes }) => {
+            const dom = document.createElement("img");
+            for (const [name, value] of Object.entries(HTMLAttributes)) {
+              if (value !== null && value !== undefined && value !== false) {
+                dom.setAttribute(name, String(value));
+              }
+            }
+            const shown = resolveImageSrc(String(node.attrs.src ?? ""), pathRef.current ?? "");
+            if (shown) dom.setAttribute("src", shown);
+            // Any attribute change (a new width from the resizer) builds a
+            // fresh view from the new attributes.
+            return { dom, update: (next) => next.sameMarkup(node) };
           };
         },
       }),
