@@ -4,9 +4,10 @@ import type { FindEngine, FindState } from "@/lib/find-replace";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
-// The ⌘F bar over an open HTML document: find as you type, step through the
-// matches, replace one or all (the engines are in lib/find-replace). It floats
-// at the top right of the document — over the script-copy button while open.
+// The ⌘F bar over the open document: find as you type, step through the
+// matches, replace one or all (the engines are in lib/find-replace and, for
+// Markdown, lib/md-find). It floats at the top right of the document — over
+// the script-copy button while open.
 //
 // `seed` is a fresh object for every ⌘F, so pressing it again refocuses the
 // field and picks up the newly selected text.
@@ -85,17 +86,30 @@ export function FindBar({
   return (
     <section
       aria-label="検索と置換"
-      className="absolute top-3 right-5 z-40 w-[360px] max-w-[calc(100%-2.5rem)] p-2 flex flex-col gap-1.5 rounded-md fade-in"
+      // Focusable so a click on the bar's own background keeps the keys here.
+      tabIndex={-1}
+      className="absolute top-3 right-5 z-40 w-[360px] max-w-[calc(100%-2.5rem)] p-2 flex flex-col gap-1.5 rounded-md fade-in outline-none"
       style={{
         background: "var(--surface)",
         border: "1px solid var(--border-subtle)",
         boxShadow: "0 8px 24px rgba(0,0,0,0.12), 0 2px 6px rgba(0,0,0,0.06)",
       }}
       onKeyDown={(e) => {
+        // While the IME is converting, Esc cancels the conversion and ↓ / ↑
+        // pick a candidate.
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === "Escape") {
           e.preventDefault();
           close();
+          return;
         }
+        // ↓ / ↑ step from the find field and the buttons alike, until a click
+        // elsewhere takes the focus — but not in the replacement field.
+        if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+        if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+        if (e.target === replaceRef.current) return;
+        e.preventDefault();
+        step(e.key === "ArrowDown" ? 1 : -1);
       }}
     >
       <div className="flex items-center gap-1">
@@ -134,7 +148,7 @@ export function FindBar({
           type="button"
           onClick={() => step(-1)}
           disabled={result.count === 0}
-          title="前へ（⇧Enter）"
+          title="前へ（↑ / ⇧Enter）"
           aria-label="前へ"
           className={iconBtn}
         >
@@ -144,7 +158,7 @@ export function FindBar({
           type="button"
           onClick={() => step(1)}
           disabled={result.count === 0}
-          title="次へ（Enter）"
+          title="次へ（↓ / Enter）"
           aria-label="次へ"
           className={iconBtn}
         >

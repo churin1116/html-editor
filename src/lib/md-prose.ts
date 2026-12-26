@@ -39,6 +39,7 @@ import {
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { resolveImageSrc } from "./local-image";
+import { mdFound } from "./md-find";
 import { PROSE_HEADING_SIZES, PROSE_MONO_FONT } from "./prose-css";
 
 const mdProseHighlight = HighlightStyle.define([
@@ -611,7 +612,8 @@ class TableWidget extends WidgetType {
 // in the comment, which shows the source (dimmed monospace via .cm-md-comment)
 // for editing. Unlike tables this waits for focus: a freshly opened file has
 // its cursor at 0, so a comment on the first line — the usual place for notes
-// about the file — would otherwise open unfolded.
+// about the file — would otherwise open unfolded. A ⌘F match inside unfolds it
+// too: focus is in the find bar then.
 
 const setFocused = StateEffect.define<boolean>();
 
@@ -856,6 +858,7 @@ function buildBlockDecorations(state: EditorState): DecorationSet {
   const doc = state.doc;
   const fmEnd = frontmatterEndLine(state);
   const focused = state.field(editorFocused, false) ?? false;
+  const match = state.field(mdFound, false)?.current;
   const filePath = state.facet(mdFilePath);
   const decos: Range<Decoration>[] = [];
   const images: { from: number; to: number; image: MdImage }[] = [];
@@ -893,7 +896,8 @@ function buildBlockDecorations(state: EditorState): DecorationSet {
         );
         return false;
       }
-      if (focused && touches(first.from, last.to)) return false;
+      const matched = match && match.from >= first.from && match.to <= last.to;
+      if ((focused || matched) && touches(first.from, last.to)) return false;
       const widget = new CommentWidget(
         last.number - first.number + 1,
         doc.sliceString(node.from, node.to).includes("-->"),
@@ -914,6 +918,7 @@ const mdBlocks = StateField.define<DecorationSet>({
       tr.docChanged ||
       tr.selection ||
       tr.effects.some((e) => e.is(setFocused)) ||
+      tr.state.field(mdFound, false) !== tr.startState.field(mdFound, false) ||
       syntaxTree(tr.state) !== syntaxTree(tr.startState) ||
       tr.state.facet(mdFilePath) !== tr.startState.facet(mdFilePath)
     ) {

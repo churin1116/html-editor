@@ -130,14 +130,32 @@ button {
   background: color-mix(in srgb, var(--text) 4%, transparent);
   color: var(--text);
 }
-/* ⌘F matches in the Tiptap editor (find-bar.tsx): every match, and the
-   current one. Decorations only — never saved. */
-.tiptap .find-match {
+/* ⌘F matches in the Tiptap and Markdown editors (find-bar.tsx): every match,
+   and the current one. Decorations only — never saved. */
+.tiptap .find-match,
+.cm-editor .find-match {
   background: color-mix(in srgb, var(--warning) 35%, transparent);
   border-radius: 2px;
 }
-.tiptap .find-match-current {
+.tiptap .find-match-current,
+.cm-editor .find-match-current {
   background: color-mix(in srgb, var(--warning) 75%, transparent);
+}
+/* Source shown dimmed (a comment) would be unreadable on the stronger tint. */
+.cm-editor .find-match-current,
+.cm-editor .find-match-current * {
+  color: var(--text);
+}
+/* CodeMirror marks other copies of the selected text on its own; the current
+   match is selected, so it would paint every match a second time. */
+.cm-editor .find-match .cm-selectionMatch {
+  background: transparent;
+}
+/* The current match is inside a closed fold: its title stands in for it, in
+   the lighter tint — the title is as wide as the page. */
+.tiptap details:not([open]):has(> :not(summary) .find-match-current) > summary {
+  background: color-mix(in srgb, var(--warning) 35%, transparent);
+  border-radius: 2px;
 }
 
 /* A folder listed as a shortcut that is gone from disk — marked like a

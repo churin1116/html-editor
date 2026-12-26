@@ -2,6 +2,7 @@
 
 import { type ActionId, applyMdAction, insertMdLink } from "@/lib/editor-actions";
 import { isSingleUrl } from "@/lib/link-card";
+import { mdFind } from "@/lib/md-find";
 import { mdFilePath, mdProse } from "@/lib/md-prose";
 import { PROSE_FONT } from "@/lib/prose-css";
 import { loadScroll, saveScroll } from "@/lib/scroll-memory";
@@ -16,6 +17,10 @@ import { toast } from "sonner";
 // key → toolbar action, so a shortcut and its menu entry can't drift apart.
 // ⌘K is the one that isn't a plain applyMdAction: it prompts for the URL.
 const MD_SHORTCUTS: { key: string; run: (view: EditorView) => boolean }[] = [
+  // Claimed so CodeMirror's own search panel stays shut: the app's find bar
+  // opens instead (editor-shell.tsx, where the key arrives next). The panel,
+  // with its regexp and whole-word options, is still there on ⌘G.
+  { key: "Mod-f", run: () => true },
   {
     key: "Mod-k",
     run: (view) => {
@@ -115,6 +120,7 @@ export function MdEditor({
       // default base is CommonMark only.
       markdown({ base: markdownLanguage }),
       mdProse,
+      mdFind,
       mdFilePath.of(filePath),
       EditorView.lineWrapping,
       // The shortcuts the toolbar menu advertises for Markdown mode. CodeMirror
