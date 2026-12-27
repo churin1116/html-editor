@@ -29,7 +29,7 @@ export default defineConfig({
     actionTimeout: 8000,
   },
   webServer: {
-    command: `./node_modules/.bin/next build --no-lint && ./node_modules/.bin/next start -p ${PORT}`,
+    command: `./node_modules/.bin/next build --no-lint && ./node_modules/.bin/next start -H 127.0.0.1 -p ${PORT}`,
     url: `http://localhost:${PORT}`,
     timeout: 180_000,
     env: {

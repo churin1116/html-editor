@@ -333,7 +333,7 @@ For links, use the **Link** button in the toolbar (it opens a URL prompt). Other
 This is a **local-only** tool. It is deliberately not safe to expose on a network.
 
 - File access is gated by `config/allowed-roots.json` and the Shortcuts list. The API resolves every requested path with `path.resolve` and verifies it lives under one of the allowed roots, is a file listed in Shortcuts, or lives under a folder listed there; anything else returns `403`.
-- There is no authentication. The dev server binds to `localhost:26509` — do not bind it to a public interface or expose it via a tunnel without adding auth.
+- There is no authentication. `pnpm dev` and `pnpm start` listen on `127.0.0.1:26509` only (`-H` in `package.json`; Next.js on its own listens on every interface), so other devices cannot connect — do not bind it to a public interface or expose it via a tunnel without adding auth.
 - The user-specific `config/allowed-roots.json` is `.gitignore`d so paths never leak into the repo.
 
 ## Architecture
