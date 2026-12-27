@@ -2015,7 +2015,7 @@ export function Sidebar({
       {/* `relative` so the search popup can span the sidebar rather than the
           narrow flex cell the input occupies. */}
       <div className="relative border-t border-[var(--border-subtle)] px-3 py-2 flex items-center gap-1">
-        <HelpButton mode={mode} onApply={onApply} />
+        <HelpButton mode={mode} fileOpen={selectedPath !== null} onApply={onApply} />
         <SettingsButton />
         <a
           href="https://github.com/churin1116/html-editor"
@@ -2159,12 +2159,7 @@ function SidebarSearch({
           tabIndex={-1}
           aria-label="検索候補"
           className="absolute bottom-full left-3 right-3 mb-1 py-1 rounded-md fade-in z-40 overflow-y-auto"
-          style={{
-            background: "var(--surface)",
-            border: "1px solid var(--border-subtle)",
-            boxShadow: "0 12px 32px rgba(0,0,0,0.18), 0 2px 8px rgba(0,0,0,0.08)",
-            maxHeight: "min(50vh, 320px)",
-          }}
+          style={{ ...POPOVER_STYLE, maxHeight: "min(50vh, 320px)" }}
         >
           {results.map((hit, i) => (
             <SearchResultRow
@@ -2288,6 +2283,13 @@ function SearchIcon() {
   );
 }
 
+// The sidebar's popovers (search, workspaces, actions, settings). No border; not the
+// sidebar's own --surface, or a dark theme would show no edge at all.
+const POPOVER_STYLE = {
+  background: "var(--canvas)",
+  boxShadow: "0 8px 24px rgba(0,0,0,0.12), 0 2px 6px rgba(0,0,0,0.06)",
+};
+
 function WorkspaceSwitcher({
   roots,
   activeRoot,
@@ -2351,12 +2353,7 @@ function WorkspaceSwitcher({
         <div
           role="menu"
           className="absolute left-3 right-3 top-full mt-1 py-1.5 rounded-md fade-in z-40 overflow-y-auto"
-          style={{
-            background: "var(--surface)",
-            border: "1px solid var(--border-subtle)",
-            boxShadow: "0 8px 24px rgba(0,0,0,0.12), 0 2px 6px rgba(0,0,0,0.06)",
-            maxHeight: "min(60vh, 480px)",
-          }}
+          style={{ ...POPOVER_STYLE, maxHeight: "min(60vh, 480px)" }}
         >
           <WorkspaceMenuItem selected={activeRoot === null} onClick={() => pick(null)}>
             ALL
@@ -2479,9 +2476,13 @@ function CheckIcon() {
 
 function HelpButton({
   mode,
+  fileOpen,
   onApply,
 }: {
   mode: EditorMode | null;
+  // With a file open, no mode means the rendered view of a hand-written page,
+  // whose actions are in its own toolbar.
+  fileOpen: boolean;
   onApply: (id: ActionId) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -2521,19 +2522,16 @@ function HelpButton({
         <div
           role="menu"
           className="absolute bottom-full left-0 mb-2 min-w-[260px] py-1.5 rounded-md fade-in z-40 overflow-y-auto"
-          style={{
-            background: "var(--surface)",
-            border: "1px solid var(--border-subtle)",
-            boxShadow: "0 8px 24px rgba(0,0,0,0.12), 0 2px 6px rgba(0,0,0,0.06)",
-            maxHeight: "min(70vh, 560px)",
-          }}
+          style={{ ...POPOVER_STYLE, maxHeight: "min(70vh, 560px)" }}
         >
           <div className="px-3 pb-1.5 pt-0.5 text-[10.5px] tracking-[0.08em] uppercase text-[var(--text-subtle)]">
             操作一覧
           </div>
           {items.length === 0 ? (
             <div className="px-3 py-2 text-[11.5px] text-[var(--text-subtle)] leading-relaxed">
-              ファイルを開くと操作一覧が表示されます。
+              {fileOpen
+                ? "このHTMLでは、本文を右クリックするか文字を選ぶと、操作のバーが出ます。"
+                : "ファイルを開くと操作一覧が表示されます。"}
             </div>
           ) : (
             items.map((a) => (
@@ -2636,8 +2634,10 @@ function SettingsButton() {
     }
   }, [autoUpdate, busy]);
 
+  // Not `relative`: the popover spans the footer (which is), not this button.
+  // The sidebar clips what sticks out, and a fixed width from here did.
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -2651,12 +2651,8 @@ function SettingsButton() {
       {open && (
         <div
           role="menu"
-          className="absolute bottom-full left-0 mb-2 w-[268px] py-1.5 rounded-md fade-in z-40"
-          style={{
-            background: "var(--surface)",
-            border: "1px solid var(--border-subtle)",
-            boxShadow: "0 8px 24px rgba(0,0,0,0.12), 0 2px 6px rgba(0,0,0,0.06)",
-          }}
+          className="absolute bottom-full left-3 right-3 mb-1 py-1.5 rounded-md fade-in z-40"
+          style={POPOVER_STYLE}
         >
           <div className="px-3 pb-1.5 pt-0.5 text-[10.5px] tracking-[0.08em] uppercase text-[var(--text-subtle)]">
             設定

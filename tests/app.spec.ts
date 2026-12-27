@@ -177,3 +177,54 @@ test("tables in the WYSIWYG view", async ({ page }) => {
   await button(page, "表を削除").click();
   await expect(editor.locator("table")).toHaveCount(0);
 });
+
+test.describe("sidebar popovers", () => {
+  const POPOVERS: Record<string, (page: Page) => Promise<Locator>> = {
+    workspaces: async (page) => {
+      await page.getByTitle("ワークスペースを切り替え").click();
+      return page.locator('aside [role="menu"]');
+    },
+    actions: async (page) => {
+      await page.getByLabel("操作一覧を表示").click();
+      return page.locator('aside [role="menu"]');
+    },
+    settings: async (page) => {
+      await page.getByLabel("設定を開く").click();
+      return page.locator('aside [role="menu"]');
+    },
+    search: async (page) => {
+      await page.locator("[data-sidebar-search]").fill("html");
+      return page.getByRole("listbox");
+    },
+  };
+
+  test.beforeAll(() => {
+    // Search lists its hits only when there are two or more.
+    for (const name of ["a", "b"]) {
+      copyFileSync(path.join(__dirname, "fixtures/plain.html"), path.join(DOCS, `${name}.html`));
+    }
+  });
+
+  for (const [name, show] of Object.entries(POPOVERS)) {
+    test(`${name}: no border, inside the sidebar, closed by a click in the page`, async ({
+      page,
+    }) => {
+      const { doc } = await openPage(page);
+      const popover = await show(page);
+      await expect(popover).toBeVisible();
+      await expect(popover).toHaveCSS("border-top-width", "0px");
+      const box = await popover.boundingBox();
+      const sidebar = await page.locator("aside").boundingBox();
+      if (!box || !sidebar) throw new Error("no popover or no sidebar");
+      expect(box.x).toBeGreaterThanOrEqual(sidebar.x);
+      expect(box.x + box.width).toBeLessThanOrEqual(sidebar.x + sidebar.width);
+      await doc.locator("#p1").click();
+      await expect(popover).toBeHidden();
+    });
+  }
+
+  test("the action list says where a hand-written page keeps its actions", async ({ page }) => {
+    await openPage(page);
+    await expect(await POPOVERS.actions(page)).toContainText("本文を右クリック");
+  });
+});

@@ -405,6 +405,10 @@ export function HtmlSource({
         speechSheet.replaceSync(SPEECH_EDITING_CSS);
         doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, speechSheet];
       }
+      // The app's popovers close on a mousedown outside them, but never see one
+      // made in here: pass it on.
+      const onAnyMouseDown = () => document.dispatchEvent(new MouseEvent("mousedown"));
+      doc.addEventListener("mousedown", onAnyMouseDown, true);
       doc.addEventListener("input", onDocInput);
       doc.addEventListener("click", onLinkClick, true);
       doc.addEventListener("click", switchChameleonTab);
@@ -424,6 +428,7 @@ export function HtmlSource({
         win?.clearTimeout(tocTimer);
         detachLinkMod();
         detachSpeechMenu();
+        doc.removeEventListener("mousedown", onAnyMouseDown, true);
         doc.removeEventListener("input", onDocInput);
         doc.removeEventListener("click", onLinkClick, true);
         doc.removeEventListener("click", switchChameleonTab);
