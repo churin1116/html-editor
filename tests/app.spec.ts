@@ -1,0 +1,179 @@
+import { copyFileSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { type Locator, type Page, expect, test } from "@playwright/test";
+
+const DOCS = path.join(__dirname, ".work/docs");
+const FRAME = 'iframe[title="editable document"]';
+
+// Opens the test's own copy of a fixture and returns the path of that copy.
+async function open(page: Page, fixture: string): Promise<string> {
+  const file = path.join(DOCS, `${test.info().testId}.html`);
+  copyFileSync(path.join(__dirname, "fixtures", `${fixture}.html`), file);
+  await page.context().addCookies([
+    {
+      name: "lastSelectedPath",
+      value: encodeURIComponent(file),
+      url: test.info().project.use.baseURL,
+    },
+  ]);
+  await page.goto("/");
+  return file;
+}
+
+// The rendered view of a hand-written page.
+async function openPage(page: Page, fixture = "page") {
+  const file = await open(page, fixture);
+  const doc = page.frameLocator(FRAME);
+  await expect
+    .poll(() => doc.locator("html").evaluate((el) => el.ownerDocument.designMode))
+    .toBe("on");
+  return { file, doc };
+}
+
+const button = (root: { locator: Page["locator"] }, label: string): Locator =>
+  root.locator("[data-he-ui] button", { hasText: new RegExp(`^${label}$`) });
+
+const rowsOf = (table: Locator) =>
+  table.evaluate((el) =>
+    Array.from((el as HTMLTableElement).rows, (row) =>
+      Array.from(row.cells, (cell) => cell.textContent).join("|"),
+    ),
+  );
+
+const bodyOf = (file: string) => readFileSync(file, "utf8").split("<body")[1];
+// Without the line breaks around </body>, which a save may add to.
+const mainOf = (file: string) => bodyOf(file).split("</main>")[0];
+
+test.describe("tables in a hand-written page", () => {
+  test("insert, fill in with Tab, save, and take it all back", async ({ page }) => {
+    const { file, doc } = await openPage(page);
+    const main = doc.locator("main");
+    const before = await main.innerHTML();
+
+    await doc.locator("#p1").click({ button: "right", position: { x: 60, y: 10 } });
+    await expect(button(doc, "行＋")).toBeHidden();
+    await button(doc, "テーブル").click();
+    await expect(button(doc, "行＋")).toBeVisible();
+    await expect(button(doc, "テーブル")).toBeHidden();
+    await expect(doc.locator("#p1")).toHaveText("最初の段落です。ここに文章があります。");
+
+    for (const text of ["A", "B", "C", "1", "2", "3", "4", "5", "6", "new"]) {
+      await page.keyboard.type(text);
+      if (text !== "new") await page.keyboard.press("Tab");
+    }
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.type("!");
+    const table = doc.locator("#p1 + table.table");
+    expect(await rowsOf(table)).toEqual(["A|B|C", "1|2|3", "4|5|6!", "new||"]);
+
+    await page.keyboard.press("Meta+s");
+    await expect.poll(() => bodyOf(file)).toContain("<th>A</th>");
+    expect(bodyOf(file)).not.toMatch(/data-he-ui|contenteditable|display: none/);
+
+    for (let i = 0; i < 40; i++) await page.keyboard.press("Meta+z");
+    await expect.poll(() => main.innerHTML()).toBe(before);
+  });
+
+  // The draft was once taken while the neighbours were marked hidden and not
+  // editable, and those marks went into the file. Saved from outside the page:
+  // ⌘S inside it takes a fresh draft first.
+  for (const how of ["Tab", "行＋"]) {
+    test(`a row added with ${how} is all that changes in the file`, async ({ page }) => {
+      const { file, doc } = await openPage(page);
+      const cell = doc.locator("#t1 td").last();
+      if (how === "Tab") {
+        await cell.click();
+        await page.keyboard.press("Tab");
+      } else {
+        await cell.click({ button: "right" });
+        await button(doc, how).click();
+      }
+      await expect(doc.locator("#t1 tr")).toHaveCount(4);
+      const before = mainOf(file);
+      await page.locator("aside header").click({ position: { x: 100, y: 20 } });
+      await page.keyboard.press("Meta+s");
+      await expect.poll(() => mainOf(file)).not.toBe(before);
+      const added = '<tr><td class="k"><br></td><td class="num"><br></td></tr>';
+      expect(mainOf(file)).toBe(before.replace("60</td></tr>", `60</td></tr>${added}`));
+    });
+  }
+
+  test("text in a fold can still be edited after a table changed", async ({ page }) => {
+    const { doc } = await openPage(page);
+    await doc.locator("#t1 td").first().click({ button: "right" });
+    await button(doc, "行＋").click();
+    await page.keyboard.press("Escape");
+
+    const text = doc.locator("#in-fold");
+    await text.click();
+    await page.keyboard.press("End");
+    await page.keyboard.type("追記");
+    await expect(text).toHaveText("中の文章です。追記");
+
+    await text.click({ button: "right" });
+    await button(doc, "テーブル").click();
+    await expect(doc.locator("#in-fold + table")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Meta+z");
+    await expect(doc.locator("#fold table")).toHaveCount(0);
+  });
+
+  test("the toolbar stays put and fits a narrow window", async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 400 });
+    const { doc } = await openPage(page);
+    await doc.locator("#t1 td").first().click({ button: "right" });
+    const scrollTop = () => doc.locator("html").evaluate((el) => el.scrollTop);
+    const top = await scrollTop();
+    for (let rows = 4; rows <= 6; rows++) {
+      await button(doc, "行＋").click();
+      await expect(doc.locator("#t1 tr")).toHaveCount(rows);
+    }
+    expect(await scrollTop()).toBe(top);
+    const bar = await doc.locator("[data-he-ui]").first().boundingBox();
+    const frame = await page.locator(FRAME).boundingBox();
+    if (!bar || !frame) throw new Error("no toolbar or no frame");
+    expect(bar.x).toBeGreaterThanOrEqual(frame.x);
+    expect(bar.x + bar.width).toBeLessThanOrEqual(frame.x + frame.width);
+  });
+
+  test("a page without the theme gets a table with visible lines", async ({ page }) => {
+    const { file, doc } = await openPage(page, "plain");
+    await doc.locator("#p1").click({ button: "right" });
+    await expect(button(doc, "目次")).toHaveCount(0);
+    await button(doc, "テーブル").click();
+    await page.keyboard.type("x");
+    await expect(doc.locator("td").first()).toHaveCSS("border-top-width", "1px");
+    await page.keyboard.press("Meta+s");
+    await expect.poll(() => bodyOf(file)).toContain("<th>x</th>");
+  });
+});
+
+test("tables in the WYSIWYG view", async ({ page }) => {
+  const file = await open(page, "managed");
+  const editor = page.locator(".tiptap");
+  const sizes = async () => (await rowsOf(editor.locator("table"))).map((r) => r.split("|").length);
+
+  await editor
+    .locator("p")
+    .first()
+    .click({ button: "right", position: { x: 50, y: 10 } });
+  await expect(button(page, "行＋")).toBeHidden();
+  await button(page, "テーブル").click();
+  await expect(editor.locator("p").first()).toHaveText("一つ目の段落です。文章が続きます。");
+  await page.keyboard.type("見出し");
+  await expect(editor.locator("th").first()).toHaveText("見出し");
+
+  await editor.locator("td").first().click({ button: "right" });
+  await expect(button(page, "テーブル")).toBeHidden();
+  await button(page, "行＋").click();
+  await button(page, "列＋").click();
+  await expect.poll(sizes).toEqual([4, 4, 4, 4]);
+  await button(page, "行−").click();
+  await button(page, "列−").click();
+  await expect.poll(sizes).toEqual([3, 3, 3]);
+  await page.keyboard.press("Meta+s");
+  await expect.poll(() => bodyOf(file)).toContain("<table");
+  await editor.locator("td").first().click({ button: "right" });
+  await button(page, "表を削除").click();
+  await expect(editor.locator("table")).toHaveCount(0);
+});

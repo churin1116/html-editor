@@ -30,11 +30,14 @@ import { loadScroll, saveScroll } from "@/lib/scroll-memory";
 import { Section } from "@/lib/section-node";
 import {
   TOOLBAR_SHORTCUTS,
+  type TableOp,
   type ToolbarButton,
   attachSelectionToolbar,
+  tableButtons,
 } from "@/lib/selection-toolbar";
 import { attachSpeechMenu } from "@/lib/speech";
 import { Speech, SpeechBubble, SpeechName, tiptapSpeechActions } from "@/lib/speech-node";
+import { cellAtCaret } from "@/lib/table-dom";
 import { Bold, Italic } from "@/lib/tag-preserving-marks";
 import { Toc } from "@/lib/toc-node";
 import {
@@ -997,7 +1000,29 @@ function tiptapToolbarButtons(editor: TiptapEditor): ToolbarButton[] {
       action: () => applyHtmlAction(editor, "speech"),
       contextOnly: true,
     },
+    ...tableButtons(
+      (op) => runTableOp(editor, op),
+      // Off the DOM selection: a right-click has moved that already, while
+      // the editor's own state catches up a moment later.
+      () => {
+        const cell = cellAtCaret(document);
+        return cell !== null && editor.view.dom.contains(cell);
+      },
+    ),
   ];
+}
+
+function runTableOp(editor: TiptapEditor, op: TableOp) {
+  if (op === "insert") {
+    applyHtmlAction(editor, "table");
+    return;
+  }
+  const chain = editor.chain().focus();
+  if (op === "addRow") chain.addRowAfter().run();
+  else if (op === "addColumn") chain.addColumnAfter().run();
+  else if (op === "deleteRow") chain.deleteRow().run();
+  else if (op === "deleteColumn") chain.deleteColumn().run();
+  else chain.deleteTable().run();
 }
 
 async function uploadAndInsert(view: EditorView, files: File[], at?: number) {

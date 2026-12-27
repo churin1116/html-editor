@@ -19,6 +19,7 @@
     "build": "next build",
     "start": "./scripts/with-r2-secrets.sh next start -p 26509",
     "lint": "biome check .",
+    "test": "playwright test",
     "format": "biome format --write .",
     "sync-theme": "tsx scripts/sync-theme.ts",
     "rebake": "tsx scripts/rebake.ts"
@@ -58,6 +59,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/postcss": "^4.0.0",
     "@types/node": "^22.10.0",
     "@types/react": "^19.0.0",

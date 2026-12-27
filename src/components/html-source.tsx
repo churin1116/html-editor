@@ -10,6 +10,7 @@ import {
   TOOLBAR_SHORTCUTS,
   type ToolbarButton,
   attachSelectionToolbar,
+  tableButtons,
 } from "@/lib/selection-toolbar";
 import { attachSpeechMenu } from "@/lib/speech";
 import {
@@ -22,6 +23,7 @@ import {
   rememberSpeechAtCaret,
   stripSpeechEditingAttrs,
 } from "@/lib/speech-dom";
+import { cellAtCaret, handleTableTab, runDomTableOp, settleAfterUndo } from "@/lib/table-dom";
 import { TOC_SELECTOR, insertDomToc, stripTocEditingAttrs, syncDomTocs } from "@/lib/toc-dom";
 import {
   DEFAULT_IMAGE_WIDTH,
@@ -176,6 +178,7 @@ export function HtmlSource({
       const onDocInput = (e: Event) => {
         const tag = (e.target as Element | null)?.tagName;
         if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+        if ((e as InputEvent).inputType === "historyUndo") settleAfterUndo(doc);
         rememberSpeechAtCaret(doc);
         onInput();
       };
@@ -200,6 +203,11 @@ export function HtmlSource({
         if (handled) {
           e.preventDefault();
           onInput();
+          return;
+        }
+        // Tab in a table moves between cells; only a row it adds is an edit.
+        if (e.key === "Tab" && !(e.metaKey || e.ctrlKey || e.altKey)) {
+          if (handleTableTab(doc, e.shiftKey, onInput)) e.preventDefault();
           return;
         }
         if (!(e.metaKey || e.ctrlKey)) return;
@@ -764,12 +772,12 @@ function buildToolbarButtons(doc: Document, emit: () => void): ToolbarButton[] {
         emit();
       },
     },
+    { type: "separator", contextOnly: true },
     // The TOC's and the speech bubble's look comes from the Chameleon theme;
     // without it they would render as a bare numbered list / stacked divs, so
     // only offer them on themed pages.
     ...(doc.querySelector('meta[name="chameleon"]')
       ? ([
-          { type: "separator", contextOnly: true },
           {
             label: "目次",
             title: "目次を挿入",
@@ -790,6 +798,13 @@ function buildToolbarButtons(doc: Document, emit: () => void): ToolbarButton[] {
           },
         ] satisfies ToolbarButton[])
       : []),
+    ...tableButtons(
+      (op) => {
+        runDomTableOp(doc, op);
+        emit();
+      },
+      () => cellAtCaret(doc) !== null,
+    ),
   ];
 }
 
