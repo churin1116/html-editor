@@ -5,6 +5,7 @@ import { Details, type DetailsDefaultState, Summary } from "@/lib/details-node";
 import { promptDialog } from "@/lib/dialogs";
 import { applyHtmlAction } from "@/lib/editor-actions";
 import { FindHighlight } from "@/lib/find-replace";
+import { type ImageLink, linkAroundImage, showImageLink } from "@/lib/image-link";
 import { attachImageResizer } from "@/lib/image-resize";
 import {
   Abbr,
@@ -206,7 +207,13 @@ export function Editor({
                   ? { style: `width: ${attrs.width}px; max-width: 100%; height: auto` }
                   : {},
             },
+            // The link around the picture (image-link.ts).
+            link: { default: null, parseHTML: linkAroundImage, rendered: false },
           };
+        },
+        renderHTML({ node, HTMLAttributes }) {
+          const link: ImageLink | null = node.attrs.link;
+          return link ? ["a", link, ["img", HTMLAttributes]] : ["img", HTMLAttributes];
         },
         // The saved file keeps the src as written (a file:// URL or a path
         // relative to the file), which a localhost page can't load; the
@@ -221,6 +228,7 @@ export function Editor({
             }
             const shown = resolveImageSrc(String(node.attrs.src ?? ""), pathRef.current ?? "");
             if (shown) dom.setAttribute("src", shown);
+            showImageLink(dom, node.attrs.link);
             // Any attribute change (a new width from the resizer) builds a
             // fresh view from the new attributes.
             return { dom, update: (next) => next.sameMarkup(node) };
@@ -295,7 +303,8 @@ export function Editor({
       // sits) toggles the parent details. Clicks anywhere else on the title
       // row fall through and place the caret so the user can edit the text.
       handleClick: (view, pos, event) => {
-        // A click follows a text link, ⌘+click a link card (link-open.ts).
+        // A click follows a text link, ⌘+click a link card or a linked
+        // picture (link-open.ts).
         // Handled here, before ProseMirror's own ⌘+click (select the
         // enclosing node) runs. ProseMirror calls this only for a click, not
         // for a drag that selects part of the link text.
@@ -559,7 +568,8 @@ export function Editor({
     });
   }, [editor]);
 
-  // Show link cards as clickable while ⌘ is held (styled in globals.css).
+  // Show link cards and linked pictures as clickable while ⌘ is held (styled
+  // in globals.css).
   // biome-ignore lint/correctness/useExhaustiveDependencies: `editor` is intentional — the scroll-container div only mounts after useEditor returns a non-null instance.
   useEffect(() => {
     const el = scrollRef.current;

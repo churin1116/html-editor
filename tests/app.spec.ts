@@ -255,6 +255,33 @@ test("a picture embedded in the page survives opening and saving", async ({ page
   expect(readFileSync(file, "utf8")).toContain(`src="${src}"`);
 });
 
+test("a linked picture keeps its link, and ⌘+click follows it", async ({ page, context }) => {
+  await context.route("https://*.example/**", (route) => route.fulfill({ body: "opened" }));
+  const file = await open(page, "linked");
+  const editor = page.locator(".tiptap");
+  await editor.locator("p").first().click();
+  await page.keyboard.type("A");
+  await page.keyboard.press("Meta+s");
+  await expect.poll(() => readFileSync(file, "utf8")).toContain("A");
+  const saved = readFileSync(file, "utf8").replace(/data:[^"]+/g, "");
+  expect(saved).toContain(
+    '<a href="https://a.example/" target="_blank" rel="noopener"><img src="" alt="単独" style="width: 120px; max-width: 100%; height: auto;"/></a>',
+  );
+  expect(saved).toContain('<a href="https://b.example/"><img src="" alt="図"/></a>');
+  expect(saved).not.toContain("javascript:");
+  expect(saved.match(/<a /g)).toHaveLength(2);
+  expect(saved).not.toContain("data-he-");
+
+  // A plain click selects the picture; nothing opens.
+  const picture = editor.locator('img[alt="単独"]');
+  await picture.click();
+  await expect(picture).toHaveClass(/ProseMirror-selectednode/);
+  expect(context.pages()).toHaveLength(1);
+  const opened = context.waitForEvent("page");
+  await picture.click({ modifiers: ["Meta"] });
+  expect((await opened).url()).toBe("https://a.example/");
+});
+
 test.describe("sidebar popovers", () => {
   const POPOVERS: Record<string, (page: Page) => Promise<Locator>> = {
     workspaces: async (page) => {

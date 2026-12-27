@@ -559,10 +559,11 @@ html[data-cm-rail-pos="tr"] .script-copy-button {
   border-radius: var(--radius-md);
 }
 
-/* A click follows a text link, so it always reads as clickable. A card does
-   only while ⌘ is held: ⌘+click follows it. */
+/* A click follows a text link, so it always reads as clickable. A card or a
+   linked picture does only while ⌘ is held: ⌘+click follows it. */
 .tiptap.prose-canvas a[href],
-[data-link-mod] .tiptap.prose-canvas .link-card {
+[data-link-mod] .tiptap.prose-canvas .link-card,
+[data-link-mod] .tiptap.prose-canvas img[data-he-href] {
   cursor: pointer;
 }
 .tiptap.prose-canvas a[href]:hover {
