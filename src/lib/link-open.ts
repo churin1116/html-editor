@@ -7,7 +7,8 @@ import { toast } from "sonner";
 // by putting the caret in the plain text beside it and moving in with the
 // arrow keys. Shift / Option clicks stay editing gestures (extend the
 // selection). A link card is a block to select and drag, so a plain click
-// still selects it and ⌘+click (Ctrl+click elsewhere) follows it.
+// still selects it and ⌘+click (Ctrl+click elsewhere) follows it. The same
+// goes for a linked picture in the Tiptap view (image-link.ts).
 //
 // A link to a page on disk opens in the editor, unless it says
 // target="_blank": then the page opens read-only in a new browser tab
@@ -30,15 +31,15 @@ export function linkHrefToOpen(e: MouseEvent): LinkToOpen | null {
   if (e.button !== 0 || e.shiftKey || e.altKey) return null;
   const el = e.target as Element | null;
   if (!el?.closest) return null;
+  const modified = e.metaKey || e.ctrlKey;
   const card = el.closest("[data-link-card]");
-  const a = card
-    ? e.metaKey || e.ctrlKey
-      ? card.querySelector("a[href]")
-      : null
-    : el.closest("a[href]");
-  const href = a?.getAttribute("href")?.trim();
+  const picture = el.closest<HTMLElement>("img[data-he-href]");
+  if ((card || picture) && !modified) return null;
+  const a = card ? card.querySelector("a[href]") : el.closest("a[href]");
+  const href = (picture?.dataset.heHref ?? a?.getAttribute("href"))?.trim();
+  const target = picture ? picture.dataset.heTarget : a?.getAttribute("target");
   if (!href || href === "#" || /^javascript:/i.test(href)) return null;
-  return { href, newTab: a?.getAttribute("target") === "_blank" };
+  return { href, newTab: target === "_blank" };
 }
 
 const EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:", "tel:"]);

@@ -25,6 +25,7 @@
 
 // contextOnly: shown only when the bar was opened by right-click — for
 // block insertions that make sense at a pointed-at spot, not on a selection.
+// isVisible narrows that further by where the caret is.
 // shortcut: the key that does the same, shown in the hover tooltip.
 export type ToolbarButton =
   | { type: "separator"; contextOnly?: boolean }
@@ -37,7 +38,36 @@ export type ToolbarButton =
       action: () => void;
       isActive?: () => boolean;
       contextOnly?: boolean;
+      isVisible?: () => boolean;
     };
+
+// Tables, for both HTML editors: outside one the bar inserts, inside one it
+// changes the rows and columns around the caret.
+export type TableOp =
+  | "insert"
+  | "addRow"
+  | "addColumn"
+  | "deleteRow"
+  | "deleteColumn"
+  | "deleteTable";
+
+export function tableButtons(run: (op: TableOp) => void, inTable: () => boolean): ToolbarButton[] {
+  const button = (op: TableOp, label: string, title: string): ToolbarButton => ({
+    label,
+    title,
+    contextOnly: true,
+    isVisible: () => inTable() === (op !== "insert"),
+    action: () => run(op),
+  });
+  return [
+    button("insert", "テーブル", "テーブルを挿入"),
+    button("addRow", "行＋", "下に行を追加"),
+    button("addColumn", "列＋", "右に列を追加"),
+    button("deleteRow", "行−", "この行を削除"),
+    button("deleteColumn", "列−", "この列を削除"),
+    button("deleteTable", "表を削除", "テーブルを削除"),
+  ];
+}
 
 // The keys both HTML editors bind for the toolbar's actions: Tiptap's
 // (StarterKit's defaults, with the overrides in editor.tsx and
@@ -76,14 +106,15 @@ export function attachSelectionToolbar(opts: {
   const bar = doc.createElement("div");
   bar.setAttribute("data-he-ui", "");
   bar.setAttribute("contenteditable", "false");
+  // One line where it fits; in a narrow window the buttons wrap.
   bar.style.cssText =
-    "position: fixed; display: none; z-index: 2147483647; background: #fff; border: none; border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,0.14), 0 2px 6px rgba(0,0,0,0.06); padding: 3px; white-space: nowrap; font-family: -apple-system, BlinkMacSystemFont, sans-serif; user-select: none;";
+    "position: fixed; display: none; z-index: 2147483647; background: #fff; border: none; border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,0.14), 0 2px 6px rgba(0,0,0,0.06); padding: 3px; width: max-content; max-width: calc(100vw - 16px); font-family: -apple-system, BlinkMacSystemFont, sans-serif; user-select: none;";
 
   // Lives inside the bar, so it hides with it and inherits data-he-ui.
   const tip = doc.createElement("div");
   tip.setAttribute("role", "tooltip");
   tip.style.cssText =
-    "position: fixed; display: none; background: rgba(28,28,28,0.92); color: #fff; border: none; border-radius: 6px; padding: 4px 8px; font-size: 11.5px; line-height: 16px; pointer-events: none;";
+    "position: fixed; display: none; background: rgba(28,28,28,0.92); color: #fff; border: none; border-radius: 6px; padding: 4px 8px; font-size: 11.5px; line-height: 16px; white-space: nowrap; pointer-events: none;";
   let tipTimer = 0;
   // Which side of its anchor the bar sits on; the tooltip goes on the far
   // side of the bar so it covers neither the selection nor the buttons.
@@ -125,13 +156,13 @@ export function attachSelectionToolbar(opts: {
   };
 
   const actionButtons: { el: HTMLButtonElement; isActive?: () => boolean }[] = [];
-  const contextOnly: HTMLElement[] = [];
+  const contextOnly: { el: HTMLElement; isVisible?: () => boolean }[] = [];
   for (const b of buttons) {
     if (b.type === "separator") {
       const sep = doc.createElement("div");
       sep.style.cssText =
         "display: inline-block; width: 1px; height: 16px; background: #e2e2e2; margin: 0 3px; vertical-align: middle;";
-      if (b.contextOnly) contextOnly.push(sep);
+      if (b.contextOnly) contextOnly.push({ el: sep });
       bar.appendChild(sep);
       continue;
     }
@@ -140,7 +171,7 @@ export function attachSelectionToolbar(opts: {
     btn.textContent = b.label;
     // No title attribute: the tooltip below replaces the native one.
     btn.setAttribute("aria-label", b.shortcut ? `${b.title} ${b.shortcut}` : b.title);
-    btn.style.cssText = `display: inline-block; min-width: 26px; height: 26px; padding: 0 6px; margin: 0 1px; border: none; border-radius: 5px; background: transparent; color: #333; font-size: 12.5px; line-height: 26px; cursor: pointer; vertical-align: middle; ${b.style ?? ""}`;
+    btn.style.cssText = `display: inline-block; min-width: 26px; height: 26px; padding: 0 6px; margin: 0 1px; border: none; border-radius: 5px; background: transparent; color: #333; font-size: 12.5px; line-height: 26px; white-space: nowrap; cursor: pointer; vertical-align: middle; ${b.style ?? ""}`;
     btn.addEventListener("mouseenter", () => {
       if (btn.dataset.active !== "1") btn.style.background = "#f2f2f2";
       hideTip();
@@ -161,7 +192,7 @@ export function attachSelectionToolbar(opts: {
       update();
     });
     actionButtons.push({ el: btn, isActive: b.isActive });
-    if (b.contextOnly) contextOnly.push(btn);
+    if (b.contextOnly) contextOnly.push({ el: btn, isVisible: b.isVisible });
     bar.appendChild(btn);
   }
   bar.appendChild(tip);
@@ -188,7 +219,9 @@ export function attachSelectionToolbar(opts: {
 
   const place = (rect: Rect) => {
     if (!bar.isConnected) doc.body.appendChild(bar);
-    for (const el of contextOnly) el.style.display = pinned ? "inline-block" : "none";
+    for (const { el, isVisible } of contextOnly) {
+      el.style.display = pinned && (isVisible?.() ?? true) ? "inline-block" : "none";
+    }
     // Measure invisibly before positioning.
     bar.style.visibility = "hidden";
     bar.style.display = "block";

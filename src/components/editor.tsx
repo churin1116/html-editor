@@ -5,6 +5,7 @@ import { Details, type DetailsDefaultState, Summary } from "@/lib/details-node";
 import { promptDialog } from "@/lib/dialogs";
 import { applyHtmlAction } from "@/lib/editor-actions";
 import { FindHighlight } from "@/lib/find-replace";
+import { type ImageLink, linkAroundImage, showImageLink } from "@/lib/image-link";
 import { attachImageResizer } from "@/lib/image-resize";
 import {
   Abbr,
@@ -23,17 +24,21 @@ import {
 import { type LinkCardMeta, fetchLinkCardMeta, isSingleUrl } from "@/lib/link-card";
 import { LinkCard } from "@/lib/link-card-node";
 import { followLink, linkHrefToOpen, resolveLinkHref, trackLinkModifier } from "@/lib/link-open";
+import { resolveImageSrc } from "@/lib/local-image";
 import { Aside, Div, Figcaption, Figure, ParagraphClass, Span } from "@/lib/passthrough-nodes";
 import { Rp, Rt, Ruby } from "@/lib/ruby-nodes";
 import { loadScroll, saveScroll } from "@/lib/scroll-memory";
 import { Section } from "@/lib/section-node";
 import {
   TOOLBAR_SHORTCUTS,
+  type TableOp,
   type ToolbarButton,
   attachSelectionToolbar,
+  tableButtons,
 } from "@/lib/selection-toolbar";
 import { attachSpeechMenu } from "@/lib/speech";
 import { Speech, SpeechBubble, SpeechName, tiptapSpeechActions } from "@/lib/speech-node";
+import { cellAtCaret } from "@/lib/table-dom";
 import { Bold, Italic } from "@/lib/tag-preserving-marks";
 import { Toc } from "@/lib/toc-node";
 import {
@@ -53,7 +58,7 @@ import { Table } from "@tiptap/extension-table";
 import { TableCell } from "@tiptap/extension-table-cell";
 import { TableHeader } from "@tiptap/extension-table-header";
 import { TableRow } from "@tiptap/extension-table-row";
-import { TextSelection } from "@tiptap/pm/state";
+import { NodeSelection, Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { EditorContent, type Editor as TiptapEditor, useEditor } from "@tiptap/react";
 import { StarterKit } from "@tiptap/starter-kit";
@@ -202,9 +207,36 @@ export function Editor({
                   ? { style: `width: ${attrs.width}px; max-width: 100%; height: auto` }
                   : {},
             },
+            // The link around the picture (image-link.ts).
+            link: { default: null, parseHTML: linkAroundImage, rendered: false },
           };
         },
-      }),
+        renderHTML({ node, HTMLAttributes }) {
+          const link: ImageLink | null = node.attrs.link;
+          return link ? ["a", link, ["img", HTMLAttributes]] : ["img", HTMLAttributes];
+        },
+        // The saved file keeps the src as written (a file:// URL or a path
+        // relative to the file), which a localhost page can't load; the
+        // picture shown here comes through /api/view (local-image.ts).
+        addNodeView() {
+          return ({ node, HTMLAttributes }) => {
+            const dom = document.createElement("img");
+            for (const [name, value] of Object.entries(HTMLAttributes)) {
+              if (value !== null && value !== undefined && value !== false) {
+                dom.setAttribute(name, String(value));
+              }
+            }
+            const shown = resolveImageSrc(String(node.attrs.src ?? ""), pathRef.current ?? "");
+            if (shown) dom.setAttribute("src", shown);
+            showImageLink(dom, node.attrs.link);
+            // Any attribute change (a new width from the resizer) builds a
+            // fresh view from the new attributes.
+            return { dom, update: (next) => next.sameMarkup(node) };
+          };
+        },
+        // Without this Tiptap skips a picture embedded in the page (a data:
+        // URL) on load, and the next save drops it from the file.
+      }).configure({ allowBase64: true }),
       // Show a colored insertion line while dragging nodes (or external files)
       // between paragraphs/images so the drop target is visually obvious.
       Dropcursor.configure({ color: "var(--primary)", width: 2 }),
@@ -271,7 +303,8 @@ export function Editor({
       // sits) toggles the parent details. Clicks anywhere else on the title
       // row fall through and place the caret so the user can edit the text.
       handleClick: (view, pos, event) => {
-        // A click follows a text link, ⌘+click a link card (link-open.ts).
+        // A click follows a text link, ⌘+click a link card or a linked
+        // picture (link-open.ts).
         // Handled here, before ProseMirror's own ⌘+click (select the
         // enclosing node) runs. ProseMirror calls this only for a click, not
         // for a drag that selects part of the link text.
@@ -374,9 +407,12 @@ export function Editor({
   useEffect(() => {
     if (!editor) return;
     const externalChange = editor.getHTML() !== content;
+    const newFile = restoredPathRef.current !== path;
+    const caret = editor.state.selection.from;
     if (externalChange) {
       editor.commands.setContent(content, { emitUpdate: false });
     }
+    if (externalChange || newFile) placeCaretInText(editor, newFile ? null : caret);
     if (!path) return;
     const el = scrollRef.current;
     if (!el) return;
@@ -384,7 +420,7 @@ export function Editor({
     // was replaced externally (e.g., conflict-dialog "Reload from disk").
     // Don't restore during regular typing — restoredPathRef ensures we only
     // restore once per path unless an external change forces a reset.
-    if (externalChange || restoredPathRef.current !== path) {
+    if (externalChange || newFile) {
       restoredPathRef.current = path;
       const savedTop = loadScroll(path);
       const id = requestAnimationFrame(() => {
@@ -532,7 +568,8 @@ export function Editor({
     });
   }, [editor]);
 
-  // Show link cards as clickable while ⌘ is held (styled in globals.css).
+  // Show link cards and linked pictures as clickable while ⌘ is held (styled
+  // in globals.css).
   // biome-ignore lint/correctness/useExhaustiveDependencies: `editor` is intentional — the scroll-container div only mounts after useEditor returns a non-null instance.
   useEffect(() => {
     const el = scrollRef.current;
@@ -978,7 +1015,41 @@ function tiptapToolbarButtons(editor: TiptapEditor): ToolbarButton[] {
       action: () => applyHtmlAction(editor, "speech"),
       contextOnly: true,
     },
+    ...tableButtons(
+      (op) => runTableOp(editor, op),
+      // Off the DOM selection: a right-click has moved that already, while
+      // the editor's own state catches up a moment later.
+      () => {
+        const cell = cellAtCaret(document);
+        return cell !== null && editor.view.dom.contains(cell);
+      },
+    ),
   ];
+}
+
+// Loading leaves the selection at the end of the document. When the same file
+// is loaded again, `at` puts the caret back where it was. In a file just opened
+// only a link card or a table of contents at the end matters: it is selected as
+// a whole, and typing would replace it, so the caret goes to text instead.
+function placeCaretInText(editor: TiptapEditor, at: number | null) {
+  const { doc, selection, tr } = editor.state;
+  if (at === null && !(selection instanceof NodeSelection)) return;
+  const $at = doc.resolve(Math.min(at ?? doc.content.size, doc.content.size));
+  const text = Selection.findFrom($at, -1, true) ?? Selection.findFrom($at, 1, true);
+  if (text) editor.view.dispatch(tr.setSelection(text));
+}
+
+function runTableOp(editor: TiptapEditor, op: TableOp) {
+  if (op === "insert") {
+    applyHtmlAction(editor, "table");
+    return;
+  }
+  const chain = editor.chain().focus();
+  if (op === "addRow") chain.addRowAfter().run();
+  else if (op === "addColumn") chain.addColumnAfter().run();
+  else if (op === "deleteRow") chain.deleteRow().run();
+  else if (op === "deleteColumn") chain.deleteColumn().run();
+  else chain.deleteTable().run();
 }
 
 async function uploadAndInsert(view: EditorView, files: File[], at?: number) {

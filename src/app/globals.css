@@ -130,14 +130,32 @@ button {
   background: color-mix(in srgb, var(--text) 4%, transparent);
   color: var(--text);
 }
-/* ⌘F matches in the Tiptap editor (find-bar.tsx): every match, and the
-   current one. Decorations only — never saved. */
-.tiptap .find-match {
+/* ⌘F matches in the Tiptap and Markdown editors (find-bar.tsx): every match,
+   and the current one. Decorations only — never saved. */
+.tiptap .find-match,
+.cm-editor .find-match {
   background: color-mix(in srgb, var(--warning) 35%, transparent);
   border-radius: 2px;
 }
-.tiptap .find-match-current {
+.tiptap .find-match-current,
+.cm-editor .find-match-current {
   background: color-mix(in srgb, var(--warning) 75%, transparent);
+}
+/* Source shown dimmed (a comment) would be unreadable on the stronger tint. */
+.cm-editor .find-match-current,
+.cm-editor .find-match-current * {
+  color: var(--text);
+}
+/* CodeMirror marks other copies of the selected text on its own; the current
+   match is selected, so it would paint every match a second time. */
+.cm-editor .find-match .cm-selectionMatch {
+  background: transparent;
+}
+/* The current match is inside a closed fold: its title stands in for it, in
+   the lighter tint — the title is as wide as the page. */
+.tiptap details:not([open]):has(> :not(summary) .find-match-current) > summary {
+  background: color-mix(in srgb, var(--warning) 35%, transparent);
+  border-radius: 2px;
 }
 
 /* A folder listed as a shortcut that is gone from disk — marked like a
@@ -541,10 +559,11 @@ html[data-cm-rail-pos="tr"] .script-copy-button {
   border-radius: var(--radius-md);
 }
 
-/* A click follows a text link, so it always reads as clickable. A card does
-   only while ⌘ is held: ⌘+click follows it. */
+/* A click follows a text link, so it always reads as clickable. A card or a
+   linked picture does only while ⌘ is held: ⌘+click follows it. */
 .tiptap.prose-canvas a[href],
-[data-link-mod] .tiptap.prose-canvas .link-card {
+[data-link-mod] .tiptap.prose-canvas .link-card,
+[data-link-mod] .tiptap.prose-canvas img[data-he-href] {
   cursor: pointer;
 }
 .tiptap.prose-canvas a[href]:hover {

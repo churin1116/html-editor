@@ -10,11 +10,14 @@ export function ConflictDialog({
   draft,
   diskContent,
   onResolve,
+  onClosed,
 }: {
   open: boolean;
   draft: string;
   diskContent: string;
   onResolve: (action: ConflictResolution) => void;
+  // After the dialog is gone and the browser has moved focus off it.
+  onClosed: () => void;
 }) {
   const [showDiff, setShowDiff] = useState(false);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -49,6 +52,7 @@ export function ConflictDialog({
   return (
     <dialog
       ref={dialogRef}
+      onClose={onClosed}
       aria-labelledby="conflict-title"
       // No outer border, matching the shadcn dialogs — the backdrop and shadow
       // carry the separation. The internal rules (header, diff pane) stay:

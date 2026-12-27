@@ -3,11 +3,11 @@ import type { Node as PmNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
-// Find & replace inside the open HTML document (find-bar.tsx is the UI). Two
+// Find & replace inside the open document (find-bar.tsx is the UI). Three
 // engines behind one interface: the Tiptap editor's (positions, decorations,
 // transactions) and the rendered full-document view's (DOM ranges in the
-// designMode iframe, CSS highlights, execCommand). Markdown files don't come
-// here — CodeMirror brings its own search panel.
+// designMode iframe, CSS highlights, execCommand) are here, the Markdown
+// editor's is in md-find.ts.
 //
 // A match can run across formatting (a bold word, a link) but not across a
 // block: the search runs over each paragraph, heading, list item… on its own.
@@ -39,7 +39,7 @@ export type FindEngine = {
   focus: () => void;
 };
 
-function pattern(query: string, caseSensitive: boolean): RegExp {
+export function findPattern(query: string, caseSensitive: boolean): RegExp {
   return new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), caseSensitive ? "g" : "gi");
 }
 
@@ -90,7 +90,7 @@ export const FindHighlight = Extension.create({
 function findInDoc(doc: PmNode, query: string, caseSensitive: boolean): TextMatch[] {
   const matches: TextMatch[] = [];
   if (!query) return matches;
-  const re = pattern(query, caseSensitive);
+  const re = findPattern(query, caseSensitive);
   doc.descendants((block, blockPos) => {
     if (!block.isTextblock) return true;
     let run = "";
@@ -118,6 +118,20 @@ function findInDoc(doc: PmNode, query: string, caseSensitive: boolean): TextMatc
   return matches;
 }
 
+// What to scroll to for a painted match: the match itself or, inside closed
+// folds, the title of the outermost one — the only part on screen (globals.css
+// lights it up). Opening the fold instead would be saved with the file.
+function visibleSpot(match: Element): Element {
+  let spot = match;
+  let fold = match.closest("details:not([open])");
+  while (fold) {
+    const title = fold.querySelector(":scope > summary");
+    if (title && !title.contains(match)) spot = title;
+    fold = fold.parentElement?.closest("details:not([open])") ?? null;
+  }
+  return spot;
+}
+
 export function createTiptapFindEngine(editor: TiptapEditor): FindEngine {
   let query = "";
   let caseSensitive = false;
@@ -126,14 +140,18 @@ export function createTiptapFindEngine(editor: TiptapEditor): FindEngine {
 
   const state = (): FindState => ({ count: matches.length, current });
   // Shows the matches; with `select`, also selects the current one and
-  // scrolls it into view.
+  // scrolls it to the middle of the view. The scroll is done on the painted
+  // match: ProseMirror's own scrollIntoView does nothing while focus is
+  // outside the document, and here it is in the find bar.
   const show = (select: boolean) => {
     let tr = editor.state.tr.setMeta(findKey, { matches, current } satisfies FindMeta);
     const m = matches[current];
     if (select && m) {
-      tr = tr.setSelection(TextSelection.create(tr.doc, m.from, m.to)).scrollIntoView();
+      tr = tr.setSelection(TextSelection.create(tr.doc, m.from, m.to));
     }
     editor.view.dispatch(tr);
+    const painted = select && editor.view.dom.querySelector(".find-match-current");
+    if (painted) visibleSpot(painted).scrollIntoView({ block: "center" });
   };
   // Finds again; the current match becomes the first one at or after `near`.
   const recompute = (near: number) => {
@@ -271,7 +289,7 @@ function blockOf(node: Node): Element | null {
 function findInDom(doc: Document, query: string, caseSensitive: boolean): Range[] {
   const ranges: Range[] = [];
   if (!query || !doc.body) return ranges;
-  const re = pattern(query, caseSensitive);
+  const re = findPattern(query, caseSensitive);
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, {
     acceptNode: (node) => {
       const parent = node.parentElement;
@@ -355,8 +373,40 @@ export function createDomFindEngine(doc: Document): FindEngine {
   const reveal = () => {
     const cur = ranges[current];
     if (!cur || !win) return;
-    const rect = cur.getBoundingClientRect();
-    win.scrollBy({ top: rect.top - win.innerHeight / 2 });
+    // How far a box has to scroll to bring the match to its middle. Measured
+    // on the match, not its element: a paragraph can be taller than the view.
+    // A match in a pinned element (a fixed or sticky TOC) that already shows
+    // stays put — scrolling would only move the page behind it.
+    let pinned = false;
+    const down = (top: number, height: number) => {
+      const r = cur.getBoundingClientRect();
+      if (pinned && r.top >= top && r.bottom <= top + height) return 0;
+      return r.top - (top + height / 2);
+    };
+    // Sideways only when the match is out of sight (a long line of code).
+    const across = (left: number, width: number) => {
+      const r = cur.getBoundingClientRect();
+      if (r.left >= left && r.right <= left + width) return 0;
+      return r.left - (left + width / 2);
+    };
+    // A page can scroll in a box of its own instead of the window, so every
+    // scrolling box around the match moves first, innermost out. "instant",
+    // so the next box out measures where the match ended up.
+    const scrolls = /auto|scroll/;
+    let el = cur.startContainer.parentElement;
+    for (; el && el !== doc.scrollingElement; el = el.parentElement) {
+      const { overflowX, overflowY, position } = win.getComputedStyle(el);
+      if (scrolls.test(overflowX) || scrolls.test(overflowY)) {
+        const box = el.getBoundingClientRect();
+        el.scrollBy({
+          top: scrolls.test(overflowY) ? down(box.top, el.clientHeight) : 0,
+          left: scrolls.test(overflowX) ? across(box.left, el.clientWidth) : 0,
+          behavior: "instant",
+        });
+      }
+      if (position === "fixed" || position === "sticky") pinned = true;
+    }
+    win.scrollBy({ top: down(0, win.innerHeight) });
   };
   const recompute = (near: Range | null) => {
     ranges = findInDom(doc, query, caseSensitive);

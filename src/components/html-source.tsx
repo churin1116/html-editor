@@ -1,14 +1,17 @@
 "use client";
 
+import { caretOffset, placeCaretAt } from "@/lib/caret-dom";
 import { type FindEngine, createDomFindEngine } from "@/lib/find-replace";
 import { attachImageResizer } from "@/lib/image-resize";
 import { isSingleUrl } from "@/lib/link-card";
 import { followLink, linkHrefToOpen, resolveLinkHref, trackLinkModifier } from "@/lib/link-open";
+import { restoreLocalImageSrcs, showLocalImages } from "@/lib/local-image";
 import { attachMarkdownInputRules, formatBlockPreservingAttrs } from "@/lib/md-input-rules";
 import {
   TOOLBAR_SHORTCUTS,
   type ToolbarButton,
   attachSelectionToolbar,
+  tableButtons,
 } from "@/lib/selection-toolbar";
 import { attachSpeechMenu } from "@/lib/speech";
 import {
@@ -21,6 +24,7 @@ import {
   rememberSpeechAtCaret,
   stripSpeechEditingAttrs,
 } from "@/lib/speech-dom";
+import { cellAtCaret, handleTableTab, runDomTableOp, settleAfterUndo } from "@/lib/table-dom";
 import { TOC_SELECTOR, insertDomToc, stripTocEditingAttrs, syncDomTocs } from "@/lib/toc-dom";
 import {
   DEFAULT_IMAGE_WIDTH,
@@ -29,7 +33,7 @@ import {
   stripImageExtension,
   uploadImage,
 } from "@/lib/upload-image";
-import { type MutableRefObject, useEffect, useRef } from "react";
+import { type MutableRefObject, type RefObject, useEffect, useRef } from "react";
 import { toast } from "sonner";
 
 // Split a full document into the wrapper around <body>...</body>. Returns null
@@ -64,6 +68,7 @@ function cleanBodyInnerHTML(body: HTMLElement): string {
   for (const el of clone.querySelectorAll(INJECTED_ELEMENT_SELECTOR)) el.remove();
   stripTocEditingAttrs(clone);
   stripSpeechEditingAttrs(clone);
+  restoreLocalImageSrcs(clone);
   for (const el of clone.querySelectorAll<HTMLElement>("*")) {
     for (const name of el.getAttributeNames()) {
       if (INJECTED_ATTR.test(name) || INJECTED_ATTR_EXACT.has(name)) el.removeAttribute(name);
@@ -91,6 +96,7 @@ export function HtmlSource({
   onSave,
   path,
   onOpenFile,
+  frameRef,
   findRef,
 }: {
   content: string;
@@ -99,11 +105,12 @@ export function HtmlSource({
   path?: string;
   // Following a link to another .html/.md opens it here (link-open.ts).
   onOpenFile?: (path: string) => void;
+  // Holds the iframe, for the shell to put focus back into the text.
+  frameRef: RefObject<HTMLIFrameElement | null>;
   // Holds the ⌘F engine for the loaded document (lib/find-replace), for the
   // shell's find bar; null while nothing is loaded.
   findRef?: MutableRefObject<FindEngine | null>;
 }) {
-  const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const contentRef = useRef(content);
   contentRef.current = content;
   // Last HTML we emitted upward (so the echo coming back as `content` doesn't
@@ -129,9 +136,11 @@ export function HtmlSource({
   // Keyed on `path` alone, so the document reloads only when the open file
   // changes, not on every keystroke.
   useEffect(() => {
-    const iframe = iframeRef.current;
+    const iframe = frameRef.current;
     if (!iframe) return;
     let detach: (() => void) | null = null;
+    // Where the user was, when the same file is loaded again.
+    let resume: { caret: number | null; top: number } | null = null;
 
     const attach = () => {
       const doc = iframe.contentDocument;
@@ -151,12 +160,17 @@ export function HtmlSource({
         if (wrap && doc.body) {
           return wrap.prefix + cleanBodyInnerHTML(doc.body) + wrap.suffix;
         }
-        return (doc.doctype ? "<!DOCTYPE html>\n" : "") + doc.documentElement.outerHTML;
+        const whole = doc.documentElement.cloneNode(true) as HTMLElement;
+        restoreLocalImageSrcs(whole);
+        return (doc.doctype ? "<!DOCTYPE html>\n" : "") + whole.outerHTML;
       };
       // A saved TOC is a snapshot; refresh it against the headings as loaded
       // (no edit is reported — like the WYSIWYG view, it rides the next save).
       syncDomTocs(doc);
       prepareDomSpeeches(doc);
+      // Pictures on disk load through /api/view while shown; the saved file
+      // keeps the src as written (local-image.ts).
+      showLocalImages(doc, path ?? "");
       lastEmittedRef.current = serialize();
       const onInput = () => {
         const html = serialize();
@@ -169,6 +183,7 @@ export function HtmlSource({
       const onDocInput = (e: Event) => {
         const tag = (e.target as Element | null)?.tagName;
         if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+        if ((e as InputEvent).inputType === "historyUndo") settleAfterUndo(doc);
         rememberSpeechAtCaret(doc);
         onInput();
       };
@@ -193,6 +208,11 @@ export function HtmlSource({
         if (handled) {
           e.preventDefault();
           onInput();
+          return;
+        }
+        // Tab in a table moves between cells; only a row it adds is an edit.
+        if (e.key === "Tab" && !(e.metaKey || e.ctrlKey || e.altKey)) {
+          if (handleTableTab(doc, e.shiftKey, onInput)) e.preventDefault();
           return;
         }
         if (!(e.metaKey || e.ctrlKey)) return;
@@ -390,6 +410,10 @@ export function HtmlSource({
         speechSheet.replaceSync(SPEECH_EDITING_CSS);
         doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, speechSheet];
       }
+      // The app's popovers close on a mousedown outside them, but never see one
+      // made in here: pass it on.
+      const onAnyMouseDown = () => document.dispatchEvent(new MouseEvent("mousedown"));
+      doc.addEventListener("mousedown", onAnyMouseDown, true);
       doc.addEventListener("input", onDocInput);
       doc.addEventListener("click", onLinkClick, true);
       doc.addEventListener("click", switchChameleonTab);
@@ -399,6 +423,11 @@ export function HtmlSource({
       doc.addEventListener("drop", onDrop);
       const findEngine = createDomFindEngine(doc);
       if (findRef) findRef.current = findEngine;
+      if (resume) {
+        win?.scrollTo(0, resume.top);
+        if (resume.caret !== null) placeCaretAt(doc, resume.caret);
+        resume = null;
+      }
       detach = () => {
         findEngine.clear();
         if (findRef?.current === findEngine) findRef.current = null;
@@ -409,6 +438,7 @@ export function HtmlSource({
         win?.clearTimeout(tocTimer);
         detachLinkMod();
         detachSpeechMenu();
+        doc.removeEventListener("mousedown", onAnyMouseDown, true);
         doc.removeEventListener("input", onDocInput);
         doc.removeEventListener("click", onLinkClick, true);
         doc.removeEventListener("click", switchChameleonTab);
@@ -427,7 +457,11 @@ export function HtmlSource({
       iframe.addEventListener("load", attach, { once: true });
       iframe.srcdoc = html;
     };
-    reloadRef.current = reload;
+    reloadRef.current = (html) => {
+      const doc = iframe.contentDocument;
+      resume = doc && { caret: caretOffset(doc), top: doc.defaultView?.scrollY ?? 0 };
+      reload(html);
+    };
 
     reload(contentRef.current);
 
@@ -435,7 +469,7 @@ export function HtmlSource({
       iframe.removeEventListener("load", attach);
       detach?.();
     };
-  }, [path, findRef]);
+  }, [path, frameRef, findRef]);
 
   // External replacement of the document (e.g. conflict reload from disk):
   // reload the iframe, but ignore our own edit echoes and the value we just
@@ -449,7 +483,7 @@ export function HtmlSource({
   return (
     <div className="h-full overflow-hidden bg-white">
       <iframe
-        ref={iframeRef}
+        ref={frameRef}
         title="editable document"
         className="w-full h-full border-0"
         // Same-origin with scripts enabled so the preview behaves like the real
@@ -757,12 +791,12 @@ function buildToolbarButtons(doc: Document, emit: () => void): ToolbarButton[] {
         emit();
       },
     },
+    { type: "separator", contextOnly: true },
     // The TOC's and the speech bubble's look comes from the Chameleon theme;
     // without it they would render as a bare numbered list / stacked divs, so
     // only offer them on themed pages.
     ...(doc.querySelector('meta[name="chameleon"]')
       ? ([
-          { type: "separator", contextOnly: true },
           {
             label: "目次",
             title: "目次を挿入",
@@ -783,6 +817,13 @@ function buildToolbarButtons(doc: Document, emit: () => void): ToolbarButton[] {
           },
         ] satisfies ToolbarButton[])
       : []),
+    ...tableButtons(
+      (op) => {
+        runDomTableOp(doc, op);
+        emit();
+      },
+      () => cellAtCaret(doc) !== null,
+    ),
   ];
 }
 

@@ -8,6 +8,7 @@ import { MdEditor } from "@/components/md-editor";
 import { ScriptCopyButton } from "@/components/script-copy-button";
 import { Sidebar } from "@/components/sidebar";
 import type { AllowedRoot } from "@/lib/allowed-roots";
+import { resumeTyping } from "@/lib/caret-dom";
 import { confirmDialog } from "@/lib/dialogs";
 import {
   type ActionId,
@@ -16,6 +17,7 @@ import {
   applyMdAction,
 } from "@/lib/editor-actions";
 import { type FindEngine, createTiptapFindEngine } from "@/lib/find-replace";
+import { createMdFindEngine } from "@/lib/md-find";
 import type { ShortcutNodeWithStatus } from "@/lib/shortcuts";
 import type { SidebarCollapse } from "@/lib/sidebar-collapse";
 import type { TreeEntry } from "@/lib/tree";
@@ -103,6 +105,7 @@ export function EditorShell({
   }, [sidebarOpen]);
   const mdViewRef = useRef<EditorView | null>(null);
   const htmlEditorRef = useRef<TiptapEditor | null>(null);
+  const htmlFrameRef = useRef<HTMLIFrameElement | null>(null);
   // The rendered view's ⌘F engine, set by HtmlSource for the loaded document.
   const htmlSourceFindRef = useRef<FindEngine | null>(null);
 
@@ -110,19 +113,20 @@ export function EditorShell({
   // Full-document HTML is edited as raw source (HtmlSource), not via Tiptap.
   const isHtmlSource = file?.format === "html" && file?.shape === "full-document";
 
-  // The ⌘F bar over an HTML document (find-bar.tsx). Markdown has
-  // CodeMirror's own search panel. The bar closes when another file opens.
+  // The ⌘F bar over the open document (find-bar.tsx). It closes when another
+  // file opens.
   const [find, setFind] = useState<{ engine: FindEngine; seed: { text: string } } | null>(null);
   const openFind = useCallback(() => {
-    if (file?.format !== "html") return;
-    const engine =
-      find?.engine ??
-      (isHtmlSource
-        ? htmlSourceFindRef.current
-        : htmlEditorRef.current && createTiptapFindEngine(htmlEditorRef.current));
+    if (!file) return;
+    const newEngine = () => {
+      if (file.format === "md") return mdViewRef.current && createMdFindEngine(mdViewRef.current);
+      if (isHtmlSource) return htmlSourceFindRef.current;
+      return htmlEditorRef.current && createTiptapFindEngine(htmlEditorRef.current);
+    };
+    const engine = find?.engine ?? newEngine();
     if (!engine) return;
     setFind({ engine, seed: { text: engine.selectedText() } });
-  }, [file?.format, isHtmlSource, find]);
+  }, [file, isHtmlSource, find]);
   const openPath = file?.path;
   // biome-ignore lint/correctness/useExhaustiveDependencies: openPath is the trigger — a new file closes the bar
   useEffect(() => {
@@ -391,6 +395,16 @@ export function EditorShell({
     [file, draft, conflict],
   );
 
+  // Closing a dialog leaves the caret on the button that closed it, and what
+  // is typed next goes nowhere: hand it back to the text.
+  const focusDocument = useCallback(() => {
+    if (mode === "md") mdViewRef.current?.focus();
+    else if (isHtmlSource) {
+      const doc = htmlFrameRef.current?.contentDocument;
+      if (doc) resumeTyping(doc);
+    } else htmlEditorRef.current?.view.focus();
+  }, [mode, isHtmlSource]);
+
   // App-wide shortcuts. Keys are lower-cased before comparing so Caps Lock (or
   // a Shift held over from the previous keystroke) doesn't silently swallow
   // them. Keystrokes made inside the designMode iframe don't reach this
@@ -405,11 +419,10 @@ export function EditorShell({
         handleSave();
         return;
       }
-      // ⌘F — the find bar over an HTML document. In Markdown, CodeMirror's
-      // panel has already taken it (or, outside the editor, the browser's own
-      // find does).
+      // ⌘F — the find bar over the open document. With none open, the
+      // browser's own find.
       if (key === "f") {
-        if (e.defaultPrevented || mode !== "html") return;
+        if (!mode) return;
         e.preventDefault();
         openFind();
         return;
@@ -497,7 +510,7 @@ export function EditorShell({
         {file?.format === "html" && (
           <ScriptCopyButton html={draft} title={file.title} path={file.path} />
         )}
-        {find && file?.format === "html" && (
+        {find && file && (
           <FindBar
             engine={find.engine}
             seed={find.seed}
@@ -524,6 +537,7 @@ export function EditorShell({
                 }}
                 path={file.path}
                 onOpenFile={openLinkedFile}
+                frameRef={htmlFrameRef}
                 findRef={htmlSourceFindRef}
               />
             ) : (
@@ -559,6 +573,7 @@ export function EditorShell({
         draft={draft}
         diskContent={conflict?.diskContent ?? ""}
         onResolve={resolveConflict}
+        onClosed={focusDocument}
       />
     </div>
   );

@@ -455,9 +455,14 @@ export function applyHtmlAction(editor: TiptapEditor, id: ActionId) {
     case "unlink":
       chain.unsetAllMarks().run();
       break;
-    case "table":
+    // After the block the caret is in, so a sentence isn't split in two and
+    // selected text isn't replaced. An empty paragraph gives way to the table.
+    case "table": {
+      const { $from } = editor.state.selection;
+      if ($from.parent.isTextblock) chain.setTextSelection($from.end());
       chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
       break;
+    }
     case "details":
       chain
         .insertContent({
