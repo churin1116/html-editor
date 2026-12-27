@@ -40,6 +40,10 @@ const rowsOf = (table: Locator) =>
     ),
   );
 
+// Shows that a save went through. Not a letter: the pictures in the fixtures are
+// base64, which has them all.
+const TYPED = "済";
+
 const bodyOf = (file: string) => readFileSync(file, "utf8").split("<body")[1];
 // Without the line breaks around </body>, which a save may add to.
 const mainOf = (file: string) => bodyOf(file).split("</main>")[0];
@@ -249,9 +253,9 @@ test("a picture embedded in the page survives opening and saving", async ({ page
   await expect(picture).toHaveAttribute("src", src);
   await expect.poll(() => picture.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1);
   await editor.locator("p").first().click();
-  await page.keyboard.type("A");
+  await page.keyboard.type(TYPED);
   await page.keyboard.press("Meta+s");
-  await expect.poll(() => readFileSync(file, "utf8")).toContain("A");
+  await expect.poll(() => readFileSync(file, "utf8")).toContain(TYPED);
   expect(readFileSync(file, "utf8")).toContain(`src="${src}"`);
 });
 
@@ -260,9 +264,9 @@ test("a linked picture keeps its link, and ⌘+click follows it", async ({ page,
   const file = await open(page, "linked");
   const editor = page.locator(".tiptap");
   await editor.locator("p").first().click();
-  await page.keyboard.type("A");
+  await page.keyboard.type(TYPED);
   await page.keyboard.press("Meta+s");
-  await expect.poll(() => readFileSync(file, "utf8")).toContain("A");
+  await expect.poll(() => readFileSync(file, "utf8")).toContain(TYPED);
   const saved = readFileSync(file, "utf8").replace(/data:[^"]+/g, "");
   expect(saved).toContain(
     '<a href="https://a.example/" target="_blank" rel="noopener"><img src="" alt="単独" style="width: 120px; max-width: 100%; height: auto;"/></a>',
@@ -280,6 +284,28 @@ test("a linked picture keeps its link, and ⌘+click follows it", async ({ page,
   const opened = context.waitForEvent("page");
   await picture.click({ modifiers: ["Meta"] });
   expect((await opened).url()).toBe("https://a.example/");
+});
+
+test("list items that start with a picture or another block stay in their list", async ({
+  page,
+}) => {
+  const file = await open(page, "lists");
+  const list = () =>
+    (readFileSync(file, "utf8").match(/<ol>.*<\/ol>/s)?.[0] ?? "").replace(/\n/g, "");
+  const before = list();
+  const editor = page.locator(".tiptap");
+  await expect(editor.locator("> ol > li")).toHaveCount(7);
+  // Saved, opened again and saved again: the second round is where an item
+  // that came out right the first time used to fall apart.
+  for (const typed of [TYPED, `${TYPED}${TYPED}`]) {
+    await editor.locator("> p").first().click();
+    await page.keyboard.type(TYPED);
+    await page.keyboard.press("Meta+s");
+    await expect.poll(() => bodyOf(file)).toContain(typed);
+    expect(list()).toBe(before);
+    await page.reload();
+    await expect(editor.locator("> ol > li")).toHaveCount(7);
+  }
 });
 
 test.describe("sidebar popovers", () => {

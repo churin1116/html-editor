@@ -24,6 +24,7 @@ import {
 import { type LinkCardMeta, fetchLinkCardMeta, isSingleUrl } from "@/lib/link-card";
 import { LinkCard } from "@/lib/link-card-node";
 import { followLink, linkHrefToOpen, resolveLinkHref, trackLinkModifier } from "@/lib/link-open";
+import { ListItem } from "@/lib/list-item";
 import { resolveImageSrc } from "@/lib/local-image";
 import { Aside, Div, Figcaption, Figure, ParagraphClass, Span } from "@/lib/passthrough-nodes";
 import { Rp, Rt, Ruby } from "@/lib/ruby-nodes";
@@ -142,8 +143,16 @@ export function Editor({
       // being flattened to <em>/<strong>. Its bundled Link (new in v3) goes
       // too: left in, it ran alongside the configured Link below with its
       // default openOnClick and opened every link on a plain click. Code and
-      // Strike are the ones above.
-      StarterKit.configure({ italic: false, bold: false, link: false, code: false, strike: false }),
+      // Strike are the ones above, ListItem is list-item.ts.
+      StarterKit.configure({
+        italic: false,
+        bold: false,
+        link: false,
+        code: false,
+        strike: false,
+        listItem: false,
+      }),
+      ListItem,
       Italic,
       Bold,
       // Extend Link so anchor attributes used by translator-output content
