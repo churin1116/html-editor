@@ -207,6 +207,40 @@ test.describe("a file that ends with a link card keeps it", () => {
   });
 });
 
+// Another program changed the file while it was being edited. Whichever way out
+// of the dialog, typing goes on where it was.
+test.describe("typing goes on after a save conflict", () => {
+  const views = {
+    "the editor's own page": { fixture: "managed", line: "一つ目の段落" },
+    "a hand-written page": { fixture: "plain", line: "テーマの無いページ" },
+  };
+  for (const [view, { fixture, line }] of Object.entries(views)) {
+    for (const choice of ["Cancel", "Reload from disk", "Overwrite"]) {
+      test(`${view}: ${choice}`, async ({ page }) => {
+        const file = await open(page, fixture);
+        const root = fixture === "plain" ? page.frameLocator(FRAME) : page.locator(".tiptap");
+        const paragraph = root.locator("p", { hasText: line });
+        await paragraph.click();
+        await page.keyboard.press("End");
+        await page.keyboard.type("A");
+        const before = readFileSync(file, "utf8");
+        writeFileSync(file, before.replace(line, `外 ${line}`));
+        await page.keyboard.press("Meta+s");
+        await page.getByRole("button", { name: choice }).click();
+        await expect(page.getByRole("dialog")).toBeHidden();
+        if (choice === "Reload from disk") await expect(paragraph).toContainText("外 ");
+        // The rendered page loads again after the dialog is gone.
+        await expect
+          .poll(async () => {
+            await page.keyboard.type("Q");
+            return paragraph.textContent();
+          })
+          .toContain("Q");
+      });
+    }
+  }
+});
+
 test.describe("sidebar popovers", () => {
   const POPOVERS: Record<string, (page: Page) => Promise<Locator>> = {
     workspaces: async (page) => {

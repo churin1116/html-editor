@@ -396,10 +396,12 @@ export function Editor({
   useEffect(() => {
     if (!editor) return;
     const externalChange = editor.getHTML() !== content;
+    const newFile = restoredPathRef.current !== path;
+    const caret = editor.state.selection.from;
     if (externalChange) {
       editor.commands.setContent(content, { emitUpdate: false });
     }
-    if (externalChange || restoredPathRef.current !== path) selectTextNotBlock(editor);
+    if (externalChange || newFile) placeCaretInText(editor, newFile ? null : caret);
     if (!path) return;
     const el = scrollRef.current;
     if (!el) return;
@@ -407,7 +409,7 @@ export function Editor({
     // was replaced externally (e.g., conflict-dialog "Reload from disk").
     // Don't restore during regular typing — restoredPathRef ensures we only
     // restore once per path unless an external change forces a reset.
-    if (externalChange || restoredPathRef.current !== path) {
+    if (externalChange || newFile) {
       restoredPathRef.current = path;
       const savedTop = loadScroll(path);
       const id = requestAnimationFrame(() => {
@@ -1013,13 +1015,15 @@ function tiptapToolbarButtons(editor: TiptapEditor): ToolbarButton[] {
   ];
 }
 
-// Loading leaves the selection at the end of the document. A link card or a
-// table of contents there ends up selected as a whole, and typing would replace
-// it: put a caret in the nearest text instead.
-function selectTextNotBlock(editor: TiptapEditor) {
+// Loading leaves the selection at the end of the document. When the same file
+// is loaded again, `at` puts the caret back where it was. In a file just opened
+// only a link card or a table of contents at the end matters: it is selected as
+// a whole, and typing would replace it, so the caret goes to text instead.
+function placeCaretInText(editor: TiptapEditor, at: number | null) {
   const { doc, selection, tr } = editor.state;
-  if (!(selection instanceof NodeSelection)) return;
-  const text = Selection.findFrom(doc.resolve(doc.content.size), -1, true);
+  if (at === null && !(selection instanceof NodeSelection)) return;
+  const $at = doc.resolve(Math.min(at ?? doc.content.size, doc.content.size));
+  const text = Selection.findFrom($at, -1, true) ?? Selection.findFrom($at, 1, true);
   if (text) editor.view.dispatch(tr.setSelection(text));
 }
 

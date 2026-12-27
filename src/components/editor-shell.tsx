@@ -8,6 +8,7 @@ import { MdEditor } from "@/components/md-editor";
 import { ScriptCopyButton } from "@/components/script-copy-button";
 import { Sidebar } from "@/components/sidebar";
 import type { AllowedRoot } from "@/lib/allowed-roots";
+import { resumeTyping } from "@/lib/caret-dom";
 import { confirmDialog } from "@/lib/dialogs";
 import {
   type ActionId,
@@ -104,6 +105,7 @@ export function EditorShell({
   }, [sidebarOpen]);
   const mdViewRef = useRef<EditorView | null>(null);
   const htmlEditorRef = useRef<TiptapEditor | null>(null);
+  const htmlFrameRef = useRef<HTMLIFrameElement | null>(null);
   // The rendered view's ⌘F engine, set by HtmlSource for the loaded document.
   const htmlSourceFindRef = useRef<FindEngine | null>(null);
 
@@ -393,6 +395,16 @@ export function EditorShell({
     [file, draft, conflict],
   );
 
+  // Closing a dialog leaves the caret on the button that closed it, and what
+  // is typed next goes nowhere: hand it back to the text.
+  const focusDocument = useCallback(() => {
+    if (mode === "md") mdViewRef.current?.focus();
+    else if (isHtmlSource) {
+      const doc = htmlFrameRef.current?.contentDocument;
+      if (doc) resumeTyping(doc);
+    } else htmlEditorRef.current?.view.focus();
+  }, [mode, isHtmlSource]);
+
   // App-wide shortcuts. Keys are lower-cased before comparing so Caps Lock (or
   // a Shift held over from the previous keystroke) doesn't silently swallow
   // them. Keystrokes made inside the designMode iframe don't reach this
@@ -525,6 +537,7 @@ export function EditorShell({
                 }}
                 path={file.path}
                 onOpenFile={openLinkedFile}
+                frameRef={htmlFrameRef}
                 findRef={htmlSourceFindRef}
               />
             ) : (
@@ -560,6 +573,7 @@ export function EditorShell({
         draft={draft}
         diskContent={conflict?.diskContent ?? ""}
         onResolve={resolveConflict}
+        onClosed={focusDocument}
       />
     </div>
   );

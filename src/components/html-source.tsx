@@ -1,5 +1,6 @@
 "use client";
 
+import { caretOffset, placeCaretAt } from "@/lib/caret-dom";
 import { type FindEngine, createDomFindEngine } from "@/lib/find-replace";
 import { attachImageResizer } from "@/lib/image-resize";
 import { isSingleUrl } from "@/lib/link-card";
@@ -32,7 +33,7 @@ import {
   stripImageExtension,
   uploadImage,
 } from "@/lib/upload-image";
-import { type MutableRefObject, useEffect, useRef } from "react";
+import { type MutableRefObject, type RefObject, useEffect, useRef } from "react";
 import { toast } from "sonner";
 
 // Split a full document into the wrapper around <body>...</body>. Returns null
@@ -95,6 +96,7 @@ export function HtmlSource({
   onSave,
   path,
   onOpenFile,
+  frameRef,
   findRef,
 }: {
   content: string;
@@ -103,11 +105,12 @@ export function HtmlSource({
   path?: string;
   // Following a link to another .html/.md opens it here (link-open.ts).
   onOpenFile?: (path: string) => void;
+  // Holds the iframe, for the shell to put focus back into the text.
+  frameRef: RefObject<HTMLIFrameElement | null>;
   // Holds the ⌘F engine for the loaded document (lib/find-replace), for the
   // shell's find bar; null while nothing is loaded.
   findRef?: MutableRefObject<FindEngine | null>;
 }) {
-  const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const contentRef = useRef(content);
   contentRef.current = content;
   // Last HTML we emitted upward (so the echo coming back as `content` doesn't
@@ -133,9 +136,11 @@ export function HtmlSource({
   // Keyed on `path` alone, so the document reloads only when the open file
   // changes, not on every keystroke.
   useEffect(() => {
-    const iframe = iframeRef.current;
+    const iframe = frameRef.current;
     if (!iframe) return;
     let detach: (() => void) | null = null;
+    // Where the user was, when the same file is loaded again.
+    let resume: { caret: number | null; top: number } | null = null;
 
     const attach = () => {
       const doc = iframe.contentDocument;
@@ -418,6 +423,11 @@ export function HtmlSource({
       doc.addEventListener("drop", onDrop);
       const findEngine = createDomFindEngine(doc);
       if (findRef) findRef.current = findEngine;
+      if (resume) {
+        win?.scrollTo(0, resume.top);
+        if (resume.caret !== null) placeCaretAt(doc, resume.caret);
+        resume = null;
+      }
       detach = () => {
         findEngine.clear();
         if (findRef?.current === findEngine) findRef.current = null;
@@ -447,7 +457,11 @@ export function HtmlSource({
       iframe.addEventListener("load", attach, { once: true });
       iframe.srcdoc = html;
     };
-    reloadRef.current = reload;
+    reloadRef.current = (html) => {
+      const doc = iframe.contentDocument;
+      resume = doc && { caret: caretOffset(doc), top: doc.defaultView?.scrollY ?? 0 };
+      reload(html);
+    };
 
     reload(contentRef.current);
 
@@ -455,7 +469,7 @@ export function HtmlSource({
       iframe.removeEventListener("load", attach);
       detach?.();
     };
-  }, [path, findRef]);
+  }, [path, frameRef, findRef]);
 
   // External replacement of the document (e.g. conflict reload from disk):
   // reload the iframe, but ignore our own edit echoes and the value we just
@@ -469,7 +483,7 @@ export function HtmlSource({
   return (
     <div className="h-full overflow-hidden bg-white">
       <iframe
-        ref={iframeRef}
+        ref={frameRef}
         title="editable document"
         className="w-full h-full border-0"
         // Same-origin with scripts enabled so the preview behaves like the real
