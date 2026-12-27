@@ -308,6 +308,60 @@ test("list items that start with a picture or another block stay in their list",
   }
 });
 
+test("a pasted list that starts with a picture keeps it in its first item", async ({ page }) => {
+  const file = await open(page, "lists");
+  const editor = page.locator(".tiptap");
+  const dot = readFileSync(file, "utf8").match(/<img[^>]*>/)?.[0] ?? "";
+  // The caret goes to the end of the line, where the first item of a text list
+  // runs on from the text.
+  const pasteAfter = async (line: Locator, html: string) => {
+    await line.click();
+    await page.keyboard.press("End");
+    await editor.evaluate((el, data) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/html", data);
+      clipboardData.setData("text/plain", "一");
+      el.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+      );
+    }, html);
+  };
+  const first = editor.locator("> p").first();
+  const lists = editor.locator("> ul, > ol");
+  const last = editor.locator("> ol > li").last();
+  const items = editor.locator("> ol > li");
+  await expect(items).toHaveCount(7);
+
+  await pasteAfter(first, `<ul><li>${dot}</li><li>いち</li></ul>`);
+  await expect(lists).toHaveCount(2);
+  await expect(editor.locator("> p + ul > li")).toHaveCount(2);
+  await expect(editor.locator("> p + ul > li").first().locator("img")).toHaveCount(1);
+  await page.keyboard.press("Meta+z");
+  await expect(lists).toHaveCount(1);
+  await page.keyboard.press("Meta+Shift+z");
+
+  // In a list the pasted items join it, and the caret's own item keeps its text.
+  await pasteAfter(last, `<ul><li>${dot}</li><li>に</li></ul>`);
+  await expect(items).toHaveCount(9);
+  await expect(items.nth(6)).toHaveText("文字");
+  await expect(items.nth(6).locator("img")).toHaveCount(0);
+
+  // An item with text still runs on from the line, as it did.
+  const after = editor.locator("> p", { hasText: "後の段落です。" });
+  await pasteAfter(after, "<ul><li>さん</li><li>し</li></ul>");
+  await expect(after).toHaveText("後の段落です。さん");
+
+  await page.keyboard.press("Meta+s");
+  await expect.poll(() => bodyOf(file)).toContain("さん");
+  const saved = bodyOf(file)
+    .replaceAll(/<img[^>]*>/g, "●")
+    .replace(/\n/g, "");
+  expect(saved).toContain("<p>前の段落です。</p><ul><li>●</li><li><p>いち</p></li></ul><ol>");
+  expect(saved).toContain(
+    "<li><p>文字</p></li><li>●</li><li><p>に</p></li></ol><p>後の段落です。さん</p>",
+  );
+});
+
 test.describe("sidebar popovers", () => {
   const POPOVERS: Record<string, (page: Page) => Promise<Locator>> = {
     workspaces: async (page) => {
