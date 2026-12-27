@@ -241,6 +241,20 @@ test.describe("typing goes on after a save conflict", () => {
   }
 });
 
+test("a picture embedded in the page survives opening and saving", async ({ page }) => {
+  const file = await open(page, "embedded");
+  const src = readFileSync(file, "utf8").match(/src="(data:[^"]+)"/)?.[1] ?? "";
+  const editor = page.locator(".tiptap");
+  const picture = editor.locator('img[alt="赤い点"]');
+  await expect(picture).toHaveAttribute("src", src);
+  await expect.poll(() => picture.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1);
+  await editor.locator("p").first().click();
+  await page.keyboard.type("A");
+  await page.keyboard.press("Meta+s");
+  await expect.poll(() => readFileSync(file, "utf8")).toContain("A");
+  expect(readFileSync(file, "utf8")).toContain(`src="${src}"`);
+});
+
 test.describe("sidebar popovers", () => {
   const POPOVERS: Record<string, (page: Page) => Promise<Locator>> = {
     workspaces: async (page) => {

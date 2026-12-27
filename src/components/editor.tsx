@@ -226,7 +226,9 @@ export function Editor({
             return { dom, update: (next) => next.sameMarkup(node) };
           };
         },
-      }),
+        // Without this Tiptap skips a picture embedded in the page (a data:
+        // URL) on load, and the next save drops it from the file.
+      }).configure({ allowBase64: true }),
       // Show a colored insertion line while dragging nodes (or external files)
       // between paragraphs/images so the drop target is visually obvious.
       Dropcursor.configure({ color: "var(--primary)", width: 2 }),
