@@ -286,6 +286,28 @@ test("a linked picture keeps its link, and ⌘+click follows it", async ({ page,
   expect((await opened).url()).toBe("https://a.example/");
 });
 
+test("list items that start with a picture or another block stay in their list", async ({
+  page,
+}) => {
+  const file = await open(page, "lists");
+  const list = () =>
+    (readFileSync(file, "utf8").match(/<ol>.*<\/ol>/s)?.[0] ?? "").replace(/\n/g, "");
+  const before = list();
+  const editor = page.locator(".tiptap");
+  await expect(editor.locator("> ol > li")).toHaveCount(7);
+  // Saved, opened again and saved again: the second round is where an item
+  // that came out right the first time used to fall apart.
+  for (const typed of [TYPED, `${TYPED}${TYPED}`]) {
+    await editor.locator("> p").first().click();
+    await page.keyboard.type(TYPED);
+    await page.keyboard.press("Meta+s");
+    await expect.poll(() => bodyOf(file)).toContain(typed);
+    expect(list()).toBe(before);
+    await page.reload();
+    await expect(editor.locator("> ol > li")).toHaveCount(7);
+  }
+});
+
 test.describe("sidebar popovers", () => {
   const POPOVERS: Record<string, (page: Page) => Promise<Locator>> = {
     workspaces: async (page) => {
