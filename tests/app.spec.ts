@@ -1,4 +1,4 @@
-import { copyFileSync, readFileSync } from "node:fs";
+import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { type Locator, type Page, expect, test } from "@playwright/test";
 
@@ -176,6 +176,35 @@ test("tables in the WYSIWYG view", async ({ page }) => {
   await editor.locator("td").first().click({ button: "right" });
   await button(page, "表を削除").click();
   await expect(editor.locator("table")).toHaveCount(0);
+});
+
+// Loading leaves the selection at the end, and a card there was selected as a
+// whole: typing without a click first took its place.
+test.describe("a file that ends with a link card keeps it", () => {
+  test("when the keyboard enters the text", async ({ page }) => {
+    await open(page, "card");
+    const editor = page.locator(".tiptap");
+    await expect(editor.locator(".link-card")).toHaveCount(1);
+    // What Tab does, without passing every button of the sidebar. Latin text,
+    // because only that is typed key by key here.
+    await editor.focus();
+    await page.keyboard.type("more");
+    await expect(editor.locator(".link-card + p")).toHaveText("more");
+  });
+
+  test("after a reload from disk", async ({ page }) => {
+    const file = await open(page, "card");
+    const editor = page.locator(".tiptap");
+    await editor.locator("p").first().click();
+    await page.keyboard.type("！");
+    writeFileSync(file, readFileSync(file, "utf8").replace("前の段落", "外で直した段落"));
+    await page.keyboard.press("Meta+s");
+    await page.getByRole("button", { name: "Reload from disk" }).click();
+    await expect(editor.locator("p").first()).toHaveText("外で直した段落です。");
+    await expect(editor).toBeFocused();
+    await page.keyboard.type("more");
+    await expect(editor.locator(".link-card")).toHaveCount(1);
+  });
 });
 
 test.describe("sidebar popovers", () => {

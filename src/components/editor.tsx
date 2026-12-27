@@ -57,7 +57,7 @@ import { Table } from "@tiptap/extension-table";
 import { TableCell } from "@tiptap/extension-table-cell";
 import { TableHeader } from "@tiptap/extension-table-header";
 import { TableRow } from "@tiptap/extension-table-row";
-import { TextSelection } from "@tiptap/pm/state";
+import { NodeSelection, Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { EditorContent, type Editor as TiptapEditor, useEditor } from "@tiptap/react";
 import { StarterKit } from "@tiptap/starter-kit";
@@ -399,6 +399,7 @@ export function Editor({
     if (externalChange) {
       editor.commands.setContent(content, { emitUpdate: false });
     }
+    if (externalChange || restoredPathRef.current !== path) selectTextNotBlock(editor);
     if (!path) return;
     const el = scrollRef.current;
     if (!el) return;
@@ -1010,6 +1011,16 @@ function tiptapToolbarButtons(editor: TiptapEditor): ToolbarButton[] {
       },
     ),
   ];
+}
+
+// Loading leaves the selection at the end of the document. A link card or a
+// table of contents there ends up selected as a whole, and typing would replace
+// it: put a caret in the nearest text instead.
+function selectTextNotBlock(editor: TiptapEditor) {
+  const { doc, selection, tr } = editor.state;
+  if (!(selection instanceof NodeSelection)) return;
+  const text = Selection.findFrom(doc.resolve(doc.content.size), -1, true);
+  if (text) editor.view.dispatch(tr.setSelection(text));
 }
 
 function runTableOp(editor: TiptapEditor, op: TableOp) {
