@@ -7,7 +7,8 @@ import { toast } from "sonner";
 // The ⌘F bar over the open document: find as you type, step through the
 // matches, replace one or all (the engines are in lib/find-replace and, for
 // Markdown, lib/md-find). It floats at the top right of the document — over
-// the script-copy button while open.
+// the script-copy button while open, and left of the Chameleon extension's
+// theme picker (globals.css).
 //
 // `seed` is a fresh object for every ⌘F, so pressing it again refocuses the
 // field and picks up the newly selected text.
@@ -88,7 +89,7 @@ export function FindBar({
       aria-label="検索と置換"
       // Focusable so a click on the bar's own background keeps the keys here.
       tabIndex={-1}
-      className="absolute top-3 right-5 z-40 w-[360px] max-w-[calc(100%-2.5rem)] p-2 flex flex-col gap-1.5 rounded-md fade-in outline-none"
+      className="find-bar absolute top-3 right-5 z-40 w-[360px] max-w-[calc(100%-2.5rem)] p-2 flex flex-col gap-1.5 rounded-md fade-in outline-none"
       style={{
         background: "var(--surface)",
         border: "1px solid var(--border-subtle)",

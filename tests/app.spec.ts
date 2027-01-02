@@ -412,3 +412,32 @@ test.describe("sidebar popovers", () => {
     await expect(await POPOVERS.actions(page)).toContainText("本文を右クリック");
   });
 });
+
+test.describe("the ⌘F bar beside the Chameleon extension's theme picker", () => {
+  for (const width of [1400, 700]) {
+    test(`× can be clicked in a ${width}px window`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await openPage(page);
+      // Stands in for the extension: same corner, size and stacking.
+      await page.evaluate(() => {
+        document.documentElement.setAttribute("data-cm-rail-pos", "tr");
+        const rail = document.createElement("div");
+        rail.id = "rail";
+        rail.style.cssText =
+          "position:fixed;top:16px;right:16px;width:57px;height:34px;z-index:2147483600";
+        document.body.append(rail);
+      });
+      await page.keyboard.press("ControlOrMeta+f");
+      const bar = page.getByRole("region", { name: "検索と置換" });
+      await expect(bar).toBeVisible();
+      const box = await bar.boundingBox();
+      const rail = await page.locator("#rail").boundingBox();
+      const main = await page.locator("main").first().boundingBox();
+      if (!box || !rail || !main) throw new Error("no bar, no picker or no document pane");
+      expect(box.x + box.width).toBeLessThanOrEqual(rail.x);
+      expect(box.x).toBeGreaterThanOrEqual(main.x);
+      await bar.getByRole("button", { name: "閉じる" }).click();
+      await expect(bar).toBeHidden();
+    });
+  }
+});

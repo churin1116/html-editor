@@ -381,11 +381,16 @@ button {
   border-color: var(--border-strong);
 }
 
-/* 台本をコピー (script-copy-button.tsx) sits top-right of the document. The
-   Chameleon extension's theme picker sits there too by default
-   (data-cm-rail-pos="tr" on <html>), so step left of it. */
-html[data-cm-rail-pos="tr"] .script-copy-button {
+/* 台本をコピー (script-copy-button.tsx) and the ⌘F bar (find-bar.tsx) sit
+   top-right of the document. The Chameleon extension's theme picker sits there
+   too by default (data-cm-rail-pos="tr" on <html>) and above everything, so
+   step left of it. */
+html[data-cm-rail-pos="tr"] :is(.script-copy-button, .find-bar) {
   right: 84px;
+}
+/* On a narrow screen the bar shrinks rather than run off the left edge. */
+html[data-cm-rail-pos="tr"] .find-bar {
+  max-width: calc(100% - 84px - 1.25rem);
 }
 
 /* ============================================================
