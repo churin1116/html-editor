@@ -1,6 +1,6 @@
 import { Extension, type Editor as TiptapEditor } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
-import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import { Plugin, PluginKey, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
 // Find & replace inside the open document (find-bar.tsx is the UI). Three
@@ -137,25 +137,31 @@ export function createTiptapFindEngine(editor: TiptapEditor): FindEngine {
   let caseSensitive = false;
   let matches: TextMatch[] = [];
   let current = -1;
+  // The document the matches were found in.
+  let searched = editor.state.doc;
 
   const state = (): FindState => ({ count: matches.length, current });
-  // Shows the matches; with `select`, also selects the current one and
+  // Shows the matches; with `reveal`, also selects the current one and
   // scrolls it to the middle of the view. The scroll is done on the painted
   // match: ProseMirror's own scrollIntoView does nothing while focus is
   // outside the document, and here it is in the find bar.
-  const show = (select: boolean) => {
+  //
+  // Except after a link in the text opened this file under the open bar: then
+  // the text has the focus, and a selected match would be typed over.
+  const show = (reveal: boolean) => {
     let tr = editor.state.tr.setMeta(findKey, { matches, current } satisfies FindMeta);
     const m = matches[current];
-    if (select && m) {
+    if (reveal && m && !editor.view.hasFocus()) {
       tr = tr.setSelection(TextSelection.create(tr.doc, m.from, m.to));
     }
     editor.view.dispatch(tr);
-    const painted = select && editor.view.dom.querySelector(".find-match-current");
+    const painted = reveal && editor.view.dom.querySelector(".find-match-current");
     if (painted) visibleSpot(painted).scrollIntoView({ block: "center" });
   };
   // Finds again; the current match becomes the first one at or after `near`.
   const recompute = (near: number) => {
-    matches = findInDoc(editor.state.doc, query, caseSensitive);
+    searched = editor.state.doc;
+    matches = findInDoc(searched, query, caseSensitive);
     const at = matches.findIndex((m) => m.from >= near);
     current = matches.length === 0 ? -1 : at === -1 ? 0 : at;
   };
@@ -169,6 +175,10 @@ export function createTiptapFindEngine(editor: TiptapEditor): FindEngine {
       return state();
     },
     step(dir) {
+      // Positions from before an edit may lie outside the document now.
+      if (editor.state.doc !== searched) {
+        recompute(matches[current]?.from ?? editor.state.selection.from);
+      }
       if (matches.length > 0) {
         current = (current + dir + matches.length) % matches.length;
         show(true);
@@ -214,11 +224,15 @@ export function createTiptapFindEngine(editor: TiptapEditor): FindEngine {
       if (!editor.isDestroyed) show(false);
     },
     onChange(callback) {
-      // Tiptap fires "update" only when the document changed — not for the
-      // engine's own decoration-only transactions, which would loop.
-      editor.on("update", callback);
+      // Not "update": that one leaves out a reload from disk. And only when the
+      // document changed — the engine's own decoration-only transactions would
+      // loop.
+      const onTransaction = ({ transaction }: { transaction: Transaction }) => {
+        if (transaction.docChanged) callback();
+      };
+      editor.on("transaction", onTransaction);
       return () => {
-        editor.off("update", callback);
+        editor.off("transaction", onTransaction);
       };
     },
     selectedText() {

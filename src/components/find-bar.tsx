@@ -4,11 +4,16 @@ import type { FindEngine, FindState } from "@/lib/find-replace";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
+const NO_MATCHES: FindState = { count: 0, current: -1 };
+
 // The ⌘F bar over the open document: find as you type, step through the
 // matches, replace one or all (the engines are in lib/find-replace and, for
 // Markdown, lib/md-find). It floats at the top right of the document — over
 // the script-copy button while open, and left of the Chameleon extension's
 // theme picker (globals.css).
+//
+// Opening another file changes `engine` under the open bar: the same words are
+// searched for there. It is null until that document has loaded.
 //
 // `seed` is a fresh object for every ⌘F, so pressing it again refocuses the
 // field and picks up the newly selected text.
@@ -18,7 +23,7 @@ export function FindBar({
   canReplace,
   onClose,
 }: {
-  engine: FindEngine;
+  engine: FindEngine | null;
   seed: { text: string };
   canReplace: boolean;
   onClose: () => void;
@@ -26,7 +31,7 @@ export function FindBar({
   const [query, setQuery] = useState(seed.text);
   const [replacement, setReplacement] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
-  const [result, setResult] = useState<FindState>({ count: 0, current: -1 });
+  const [result, setResult] = useState<FindState>(NO_MATCHES);
   const findRef = useRef<HTMLInputElement>(null);
   const replaceRef = useRef<HTMLInputElement>(null);
 
@@ -37,11 +42,12 @@ export function FindBar({
   }, [seed]);
 
   useEffect(() => {
-    setResult(engine.search(query, caseSensitive));
+    setResult(engine?.search(query, caseSensitive) ?? NO_MATCHES);
   }, [engine, query, caseSensitive]);
 
   // Typing in the document while the bar is open moves the matches.
   useEffect(() => {
+    if (!engine) return;
     let timer = 0;
     const off = engine.onChange(() => {
       window.clearTimeout(timer);
@@ -54,31 +60,36 @@ export function FindBar({
   }, [engine]);
 
   // The highlights go with the bar.
-  useEffect(() => () => engine.clear(), [engine]);
+  useEffect(() => () => engine?.clear(), [engine]);
 
   const close = () => {
     onClose();
-    engine.focus();
+    engine?.focus();
   };
-  const step = (dir: 1 | -1) => setResult(engine.step(dir));
+  const step = (dir: 1 | -1) => {
+    if (engine) setResult(engine.step(dir));
+  };
   // Replacing focuses the document (the rendered view needs it for the edit
   // to register), so the field takes focus back for the next one.
   const replaceOne = () => {
+    if (!engine) return;
     setResult(engine.replace(replacement));
     replaceRef.current?.focus();
   };
   const replaceAll = () => {
+    if (!engine) return;
     const n = engine.replaceAll(replacement);
     setResult(engine.refresh());
     toast(n > 0 ? `${n} 件を置き換えました` : "置き換えるものがありません");
     replaceRef.current?.focus();
   };
 
-  const status = !query
-    ? ""
-    : result.count === 0
-      ? "見つかりません"
-      : `${result.current + 1} / ${result.count}`;
+  const status =
+    !query || !engine
+      ? ""
+      : result.count === 0
+        ? "見つかりません"
+        : `${result.current + 1} / ${result.count}`;
   const field =
     "h-7 min-w-0 flex-1 rounded px-2 text-[12px] bg-[var(--canvas)] text-[var(--text)] border border-[var(--border-subtle)] outline-none focus:border-[var(--primary)]";
   const iconBtn =

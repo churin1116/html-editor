@@ -33,7 +33,7 @@ import {
   stripImageExtension,
   uploadImage,
 } from "@/lib/upload-image";
-import { type MutableRefObject, type RefObject, useEffect, useRef } from "react";
+import { type RefObject, useEffect, useRef } from "react";
 import { toast } from "sonner";
 
 // Split a full document into the wrapper around <body>...</body>. Returns null
@@ -97,7 +97,7 @@ export function HtmlSource({
   path,
   onOpenFile,
   frameRef,
-  findRef,
+  onFindEngine,
 }: {
   content: string;
   onChange: (html: string) => void;
@@ -107,9 +107,9 @@ export function HtmlSource({
   onOpenFile?: (path: string) => void;
   // Holds the iframe, for the shell to put focus back into the text.
   frameRef: RefObject<HTMLIFrameElement | null>;
-  // Holds the ⌘F engine for the loaded document (lib/find-replace), for the
-  // shell's find bar; null while nothing is loaded.
-  findRef?: MutableRefObject<FindEngine | null>;
+  // Told the ⌘F engine for the loaded document (lib/find-replace), for the
+  // shell's find bar; null once that document is gone. Must be stable.
+  onFindEngine?: (engine: FindEngine | null) => void;
 }) {
   const contentRef = useRef(content);
   contentRef.current = content;
@@ -422,15 +422,16 @@ export function HtmlSource({
       doc.addEventListener("dragover", onDragOver);
       doc.addEventListener("drop", onDrop);
       const findEngine = createDomFindEngine(doc);
-      if (findRef) findRef.current = findEngine;
       if (resume) {
         win?.scrollTo(0, resume.top);
         if (resume.caret !== null) placeCaretAt(doc, resume.caret);
         resume = null;
       }
+      // After the scroll position is back: an open find bar goes to its match.
+      onFindEngine?.(findEngine);
       detach = () => {
         findEngine.clear();
-        if (findRef?.current === findEngine) findRef.current = null;
+        onFindEngine?.(null);
         detachResizer();
         detachMdRules();
         detachToolbar();
@@ -469,7 +470,7 @@ export function HtmlSource({
       iframe.removeEventListener("load", attach);
       detach?.();
     };
-  }, [path, frameRef, findRef]);
+  }, [path, frameRef, onFindEngine]);
 
   // External replacement of the document (e.g. conflict reload from disk):
   // reload the iframe, but ignore our own edit echoes and the value we just

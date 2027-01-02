@@ -62,14 +62,15 @@ export function createMdFindEngine(view: EditorView): FindEngine {
   let searched = view.state.doc;
 
   const state = (): FindState => ({ count: matches.length, current });
-  // Shows the matches; with `select`, also selects the current one and
-  // scrolls it to the middle of the view.
-  const show = (select: boolean) => {
+  // Shows the matches; with `reveal`, also selects the current one and
+  // scrolls it to the middle of the view — selects it unless the text has the
+  // focus, where it would be typed over.
+  const show = (reveal: boolean) => {
     const m = matches[current];
     const found = setFound.of({ matches, current });
-    if (select && m) {
+    if (reveal && m) {
       view.dispatch({
-        selection: { anchor: m.from, head: m.to },
+        selection: view.hasFocus ? undefined : { anchor: m.from, head: m.to },
         effects: [found, EditorView.scrollIntoView(m.from, { y: "center" })],
       });
     } else {
