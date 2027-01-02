@@ -1,8 +1,9 @@
 "use client";
 
 import { type ActionId, applyMdAction, insertMdLink } from "@/lib/editor-actions";
+import type { FindEngine } from "@/lib/find-replace";
 import { isSingleUrl } from "@/lib/link-card";
-import { mdFind } from "@/lib/md-find";
+import { createMdFindEngine, mdFind } from "@/lib/md-find";
 import { mdFilePath, mdProse } from "@/lib/md-prose";
 import { PROSE_FONT } from "@/lib/prose-css";
 import { loadScroll, saveScroll } from "@/lib/scroll-memory";
@@ -47,11 +48,15 @@ export function MdEditor({
   content,
   onChange,
   viewRef,
+  onFindEngine,
   path,
 }: {
   content: string;
   onChange: (md: string) => void;
   viewRef?: MutableRefObject<EditorView | null>;
+  // Told the ⌘F engine for each file opened (lib/md-find), for the shell's
+  // find bar; null once the file is gone. Must be stable.
+  onFindEngine?: (engine: FindEngine | null) => void;
   path?: string;
 }) {
   const [view, setView] = useState<EditorView | null>(null);
@@ -77,6 +82,18 @@ export function MdEditor({
       return () => cancelAnimationFrame(id);
     }
   }, [view, path, content]);
+
+  // One engine per file, a frame later than the scroll position put back
+  // above: an open find bar then goes to its match.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `path` is the trigger — the view outlives the file
+  useEffect(() => {
+    if (!view || !onFindEngine) return;
+    const id = requestAnimationFrame(() => onFindEngine(createMdFindEngine(view)));
+    return () => {
+      cancelAnimationFrame(id);
+      onFindEngine(null);
+    };
+  }, [view, path, onFindEngine]);
 
   // Save on scroll (throttled) + flush on page hide.
   useEffect(() => {

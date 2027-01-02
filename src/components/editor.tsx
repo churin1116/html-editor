@@ -4,7 +4,7 @@ import { DescriptionDetail, DescriptionList, DescriptionTerm } from "@/lib/defin
 import { Details, type DetailsDefaultState, Summary } from "@/lib/details-node";
 import { promptDialog } from "@/lib/dialogs";
 import { applyHtmlAction } from "@/lib/editor-actions";
-import { FindHighlight } from "@/lib/find-replace";
+import { type FindEngine, FindHighlight, createTiptapFindEngine } from "@/lib/find-replace";
 import { type ImageLink, linkAroundImage, showImageLink } from "@/lib/image-link";
 import { attachImageResizer } from "@/lib/image-resize";
 import {
@@ -76,6 +76,7 @@ export function Editor({
   content,
   onChange,
   editorRef,
+  onFindEngine,
   editable = true,
   path,
   previewCss,
@@ -84,6 +85,9 @@ export function Editor({
   content: string;
   onChange: (html: string) => void;
   editorRef?: MutableRefObject<TiptapEditor | null>;
+  // Told the ⌘F engine for each file opened (lib/find-replace), for the
+  // shell's find bar; null once the file is gone. Must be stable.
+  onFindEngine?: (engine: FindEngine | null) => void;
   editable?: boolean;
   path?: string;
   previewCss?: string;
@@ -486,6 +490,18 @@ export function Editor({
       editorRef.current = null;
     };
   }, [editor, editorRef]);
+
+  // One engine per file, a frame later than the effect above that puts the
+  // file's scroll position back: an open find bar then goes to its match.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `path` is the trigger — the editor instance outlives the file
+  useEffect(() => {
+    if (!editor || !onFindEngine) return;
+    const id = requestAnimationFrame(() => onFindEngine(createTiptapFindEngine(editor)));
+    return () => {
+      cancelAnimationFrame(id);
+      onFindEngine(null);
+    };
+  }, [editor, path, onFindEngine]);
 
   // Right-click on a summary opens a small menu that pins the parent
   // <details>'s open/closed default state per-instance. Listen at the

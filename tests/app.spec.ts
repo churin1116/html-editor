@@ -412,3 +412,223 @@ test.describe("sidebar popovers", () => {
     await expect(await POPOVERS.actions(page)).toContainText("本文を右クリック");
   });
 });
+
+test.describe("the ⌘F bar beside the Chameleon extension's theme picker", () => {
+  for (const width of [1400, 700]) {
+    test(`× can be clicked in a ${width}px window`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await openPage(page);
+      // Stands in for the extension: same corner, size and stacking.
+      await page.evaluate(() => {
+        document.documentElement.setAttribute("data-cm-rail-pos", "tr");
+        const rail = document.createElement("div");
+        rail.id = "rail";
+        rail.style.cssText =
+          "position:fixed;top:16px;right:16px;width:57px;height:34px;z-index:2147483600";
+        document.body.append(rail);
+      });
+      await page.keyboard.press("ControlOrMeta+f");
+      const bar = page.getByRole("region", { name: "検索と置換" });
+      await expect(bar).toBeVisible();
+      const box = await bar.boundingBox();
+      const rail = await page.locator("#rail").boundingBox();
+      const main = await page.locator("main").first().boundingBox();
+      if (!box || !rail || !main) throw new Error("no bar, no picker or no document pane");
+      expect(box.x + box.width).toBeLessThanOrEqual(rail.x);
+      expect(box.x).toBeGreaterThanOrEqual(main.x);
+      await bar.getByRole("button", { name: "閉じる" }).click();
+      await expect(bar).toBeHidden();
+    });
+  }
+});
+
+test.describe("the ⌘F bar stays open from file to file", () => {
+  const filler = Array.from({ length: 60 }, (_, i) => `行${i}`);
+  const managed = (lines: string[]) =>
+    `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>m</title></head><body><article id="content" class="prose-canvas" data-html-editor="1">${lines.map((l) => `<p>${l}</p>`).join("")}</article></body></html>`;
+  const handWritten = (lines: string[]) =>
+    `<!doctype html><html><head><meta charset="utf-8"><title>h</title></head><body><main>${lines.map((l) => `<p>${l}</p>`).join("")}</main></body></html>`;
+  // By view: the matches ("Sleep", the case counting) sit below the fold, and
+  // each file has its own number of them.
+  const FILES = {
+    "wysiwyg-1.html": managed([...filler, "Sleep と sleep", ...filler]),
+    "wysiwyg-2.html": managed([...filler, "Sleep, Sleep", ...filler]),
+    "rendered-3.html": handWritten([...filler, "Sleep, Sleep, Sleep", ...filler]),
+    "rendered-4.html": handWritten([...filler, "Sleep, Sleep, Sleep, Sleep", ...filler]),
+    "markdown-5.md": [...filler, "Sleep ".repeat(5), ...filler].join("\n\n"),
+    "markdown-6.md": [...filler, "Sleep ".repeat(6), ...filler].join("\n\n"),
+  };
+  type Name = keyof typeof FILES;
+
+  const start = async (page: Page, first: Name) => {
+    const id = test.info().testId;
+    for (const [name, content] of Object.entries(FILES)) {
+      writeFileSync(path.join(DOCS, `${id}-${name}`), content);
+    }
+    const url = test.info().project.use.baseURL;
+    const value = encodeURIComponent(path.join(DOCS, `${id}-${first}`));
+    await page.context().addCookies([{ name: "lastSelectedPath", value, url }]);
+    await page.goto("/");
+    const bar = page.getByRole("region", { name: "検索と置換" });
+    const go = (name: Name) =>
+      page
+        .locator("[data-tree-area]")
+        .getByText(`${id}-${name.replace(/\.\w+$/, "")}`)
+        .click();
+    return { id, bar, go };
+  };
+  test("the words, the replacement and Aa go along, and each file is searched", async ({
+    page,
+  }) => {
+    const { id, bar, go } = await start(page, "wysiwyg-1.html");
+    await expect(page.locator(".tiptap")).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+f");
+    await bar.getByLabel("検索", { exact: true }).fill("Sleep");
+    await expect(bar).toContainText("1 / 2");
+    await bar.getByRole("button", { name: "Aa" }).click();
+    await expect(bar).toContainText("1 / 1");
+    await bar.getByLabel("置換", { exact: true }).fill("眠り");
+
+    // Every kind of view to its own kind and to each other one.
+    const route: Name[] = [
+      "wysiwyg-2.html",
+      "rendered-3.html",
+      "rendered-4.html",
+      "markdown-5.md",
+      "markdown-6.md",
+      "wysiwyg-1.html",
+      "markdown-5.md",
+      "rendered-3.html",
+      "wysiwyg-2.html",
+    ];
+    for (const name of route) {
+      await go(name);
+      await expect(bar, name).toContainText(`1 / ${name.match(/\d/)?.[0]}`);
+      await expect(bar.getByLabel("検索", { exact: true })).toHaveValue("Sleep");
+      await expect(bar.getByLabel("置換", { exact: true })).toHaveValue("眠り");
+      await expect(bar.getByRole("button", { name: "Aa" })).toHaveAttribute("aria-pressed", "true");
+      // The first match is brought into view, past the remembered position.
+      if (name.startsWith("rendered")) {
+        const html = page.frameLocator(FRAME).locator("html");
+        await expect.poll(() => html.evaluate((el) => el.scrollTop), name).toBeGreaterThan(100);
+      } else {
+        await expect(page.locator(".find-match-current"), name).toBeInViewport();
+      }
+    }
+
+    // The engine is the new file's: a replacement lands there, and only there.
+    await bar.getByRole("button", { name: "すべて置換" }).click();
+    await expect(page.locator(".tiptap")).toContainText("眠り, 眠り");
+    await page.keyboard.press("ControlOrMeta+s");
+    const saved = (name: Name) => readFileSync(path.join(DOCS, `${id}-${name}`), "utf8");
+    await expect.poll(() => saved("wysiwyg-2.html")).toContain("眠り, 眠り");
+    for (const name of Object.keys(FILES) as Name[]) {
+      if (name !== "wysiwyg-2.html") expect(saved(name), name).toBe(FILES[name]);
+    }
+  });
+
+  test("looking through files with it open marks none as edited", async ({ page }) => {
+    const { bar, go } = await start(page, "markdown-5.md");
+    await expect(page.locator(".cm-content")).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+f");
+    await bar.getByLabel("検索", { exact: true }).fill("Sleep");
+    for (const name of ["wysiwyg-2.html", "rendered-3.html", "markdown-6.md"] as const) {
+      await go(name);
+      await expect(bar).toContainText(`1 / ${name.match(/\d/)?.[0]}`);
+      // An edited file would ask before the next one opens.
+      await expect(page.getByRole("alertdialog")).toBeHidden();
+    }
+  });
+
+  test("once closed it stays closed", async ({ page }) => {
+    const { bar, go } = await start(page, "wysiwyg-1.html");
+    await expect(page.locator(".tiptap")).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+f");
+    await bar.getByLabel("検索", { exact: true }).fill("Sleep");
+    await page.keyboard.press("Escape");
+    await expect(bar).toBeHidden();
+    await go("wysiwyg-2.html");
+    await expect(page.locator(".tiptap")).toContainText("Sleep, Sleep");
+    await expect(bar).toBeHidden();
+    await expect(page.locator(".find-match")).toHaveCount(0);
+  });
+
+  for (const first of ["wysiwyg-1.html", "markdown-5.md"] as const) {
+    test(`typing right after the sidebar opened the next file changes nothing: ${first}`, async ({
+      page,
+    }) => {
+      const { bar, go } = await start(page, first);
+      const text = page.locator(first.endsWith(".md") ? ".cm-content" : ".tiptap");
+      await expect(text).toBeVisible();
+      await page.keyboard.press("ControlOrMeta+f");
+      await bar.getByLabel("検索", { exact: true }).fill("Sleep");
+      // The caret is in the text when the next file is picked.
+      await text.getByText("行3", { exact: true }).or(text.getByText("行0")).first().click();
+      const next = first.endsWith(".md") ? "markdown-6.md" : "wysiwyg-2.html";
+      await go(next);
+      await expect(bar).toContainText(`1 / ${next.match(/\d/)?.[0]}`);
+      const before = await text.textContent();
+      await page.keyboard.type("X");
+      expect(await text.textContent()).toBe(before);
+    });
+  }
+
+  test("typing after a link in the text opened the next file leaves the match alone", async ({
+    page,
+  }) => {
+    const id = test.info().testId;
+    const from = path.join(DOCS, `${id}-from.html`);
+    writeFileSync(from, managed([`<a href="./${id}-to.html">次へ</a>`, "Sleep"]));
+    writeFileSync(
+      path.join(DOCS, `${id}-to.html`),
+      managed([...filler, "大事な Sleep の文", ...filler, "末尾"]),
+    );
+    const url = test.info().project.use.baseURL;
+    await page
+      .context()
+      .addCookies([{ name: "lastSelectedPath", value: encodeURIComponent(from), url }]);
+    await page.goto("/");
+    const text = page.locator(".tiptap");
+    await expect(text).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+f");
+    const bar = page.getByRole("region", { name: "検索と置換" });
+    await bar.getByLabel("検索", { exact: true }).fill("Sleep");
+    await text.getByRole("link", { name: "次へ" }).click();
+    await expect(text).toContainText("大事な");
+    await expect(page.locator(".find-match-current")).toBeInViewport();
+    await expect(text).toBeFocused();
+    await page.keyboard.type("X");
+    // At the end of the file, as without the bar.
+    await expect(text.locator("p").last()).toHaveText("末尾X");
+    await expect(text.getByText("大事な")).toHaveText("大事な Sleep の文");
+  });
+
+  for (const name of ["wysiwyg-1.html", "rendered-3.html", "markdown-5.md"] as const) {
+    test(`a reload from disk is searched again: ${name}`, async ({ page }) => {
+      const errors: Error[] = [];
+      page.on("pageerror", (e) => errors.push(e));
+      const { id, bar } = await start(page, name);
+      const root = name.startsWith("rendered") ? page.frameLocator(FRAME) : page.locator("main");
+      await root.getByText("行0").first().click();
+      await page.keyboard.type("編集");
+      await page.keyboard.press("ControlOrMeta+f");
+      await bar.getByLabel("検索", { exact: true }).fill("Sleep");
+      await expect(bar).toContainText("1 / ");
+      // Shorter than before, so the old positions are outside it.
+      const lines = ["外で直した", "Sleep", "Sleep"];
+      const disk = name.endsWith(".md")
+        ? lines.join("\n\n")
+        : name.startsWith("rendered")
+          ? handWritten(lines)
+          : managed(lines);
+      writeFileSync(path.join(DOCS, `${id}-${name}`), disk);
+      await page.keyboard.press("ControlOrMeta+s");
+      await page.getByRole("button", { name: "Reload from disk" }).click();
+      await expect(root.getByText("外で直した")).toBeVisible();
+      await expect(bar).toContainText("1 / 2");
+      await bar.getByRole("button", { name: "次へ" }).click();
+      await expect(bar).toContainText("2 / 2");
+      expect(errors).toEqual([]);
+    });
+  }
+});

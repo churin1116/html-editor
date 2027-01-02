@@ -16,8 +16,7 @@ import {
   applyHtmlAction,
   applyMdAction,
 } from "@/lib/editor-actions";
-import { type FindEngine, createTiptapFindEngine } from "@/lib/find-replace";
-import { createMdFindEngine } from "@/lib/md-find";
+import type { FindEngine } from "@/lib/find-replace";
 import type { ShortcutNodeWithStatus } from "@/lib/shortcuts";
 import type { SidebarCollapse } from "@/lib/sidebar-collapse";
 import type { TreeEntry } from "@/lib/tree";
@@ -106,32 +105,25 @@ export function EditorShell({
   const mdViewRef = useRef<EditorView | null>(null);
   const htmlEditorRef = useRef<TiptapEditor | null>(null);
   const htmlFrameRef = useRef<HTMLIFrameElement | null>(null);
-  // The rendered view's ⌘F engine, set by HtmlSource for the loaded document.
-  const htmlSourceFindRef = useRef<FindEngine | null>(null);
 
   const mode: EditorMode | null = file?.format ?? null;
   // Full-document HTML is edited as raw source (HtmlSource), not via Tiptap.
   const isHtmlSource = file?.format === "html" && file?.shape === "full-document";
 
-  // The ⌘F bar over the open document (find-bar.tsx). It closes when another
-  // file opens.
-  const [find, setFind] = useState<{ engine: FindEngine; seed: { text: string } } | null>(null);
+  // The ⌘F bar over the open document (find-bar.tsx); null while closed. It
+  // stays open from file to file: each editor hands up an engine for the
+  // document it has loaded (null while there is none), and the bar searches
+  // that one for the same words.
+  const [find, setFind] = useState<{ text: string } | null>(null);
+  const [findEngine, setFindEngine] = useState<FindEngine | null>(null);
   const openFind = useCallback(() => {
-    if (!file) return;
-    const newEngine = () => {
-      if (file.format === "md") return mdViewRef.current && createMdFindEngine(mdViewRef.current);
-      if (isHtmlSource) return htmlSourceFindRef.current;
-      return htmlEditorRef.current && createTiptapFindEngine(htmlEditorRef.current);
-    };
-    const engine = find?.engine ?? newEngine();
-    if (!engine) return;
-    setFind({ engine, seed: { text: engine.selectedText() } });
-  }, [file, isHtmlSource, find]);
-  const openPath = file?.path;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: openPath is the trigger — a new file closes the bar
+    setFind({ text: findEngine?.selectedText() ?? "" });
+  }, [findEngine]);
+  // With no file left open there is nothing to search.
+  const fileOpen = file !== null;
   useEffect(() => {
-    setFind(null);
-  }, [openPath]);
+    if (!fileOpen) setFind(null);
+  }, [fileOpen]);
   // Source mode has no Tiptap selection, so hide the rich-text toolbar actions.
   const toolbarMode: EditorMode | null = isHtmlSource ? null : mode;
 
@@ -512,8 +504,8 @@ export function EditorShell({
         )}
         {find && file && (
           <FindBar
-            engine={find.engine}
-            seed={find.seed}
+            engine={findEngine}
+            seed={find}
             canReplace={file.editable}
             onClose={() => setFind(null)}
           />
@@ -525,6 +517,7 @@ export function EditorShell({
                 content={draft}
                 onChange={handleChange}
                 viewRef={mdViewRef}
+                onFindEngine={setFindEngine}
                 path={file.path}
               />
             ) : isHtmlSource ? (
@@ -538,13 +531,14 @@ export function EditorShell({
                 path={file.path}
                 onOpenFile={openLinkedFile}
                 frameRef={htmlFrameRef}
-                findRef={htmlSourceFindRef}
+                onFindEngine={setFindEngine}
               />
             ) : (
               <Editor
                 content={draft}
                 onChange={handleChange}
                 editorRef={htmlEditorRef}
+                onFindEngine={setFindEngine}
                 editable={file.editable}
                 path={file.path}
                 previewCss={file.previewCss}
